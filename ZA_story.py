@@ -96,8 +96,32 @@ class ZA_story_Base(ImageProcPythonCommand):
     @staticmethod
     def _build_gift_loop_tab(parent, host):
         from Commands.PythonCommands.Pokemon_Template.ZA import GiftLoopSettings
-        return GiftLoopSettings.build_panel(
+        # 2026-12-10 F148: 副画面の開始の画面（status を持たない host）では、欄の文と副画面のカメラを渡す代わりを使う
+        companion = getattr(host, "status", None) is None
+        if companion:
+            host = _GiftLoopCompanionHost(parent)
+        panel = GiftLoopSettings.build_panel(
             parent, host, os.path.dirname(os.path.abspath(__file__)))
+        if companion:
+            from tkinter import ttk
+            # 主画面では開始の画面の下の状態の欄に出る文（保存した・あいことばを追加したなど）を、欄の一番下に出す
+            ttk.Label(getattr(panel, "_footer", None) or panel, textvariable=host.status,
+                      wraplength=640, justify="left").pack(anchor="w", padx=4)
+            # 副画面の開始の画面は画面に合わせて縮めないので、欄（縦スクロールの枠）を低めにする（1080 の画面で
+            # 915px あり、開いた位置によっては下の「開始」がタスクバーに隠れた。主画面は開始の画面の側で合わせる）
+            panel.SCROLL_MARGIN = 450
+            # 別の実行内容に切り替えて欄を隠した時、入れ物が欄の高さのまま残らないようにする（Tk は子が無くなった
+            # 枠を縮めない。おくりもの → レベリング補助機で 1198px になり画面からはみ出した）
+            hide = panel.grid_remove
+
+            def grid_remove():
+                hide()
+                try:
+                    panel.master.configure(width=1, height=1)
+                except Exception:
+                    pass
+            panel.grid_remove = grid_remove
+        return panel
 
     # 2026-11-14 ユーザー指定: エラー時の記録（ログ・画面）の ON/OFF は通常の操作では見えない別タブにする。
     # 切り替えた時点で保存し、ストーリー・おくりものループの両方に効く。このタブでは開始しない
@@ -131,7 +155,10 @@ class ZA_story_Base(ImageProcPythonCommand):
 
     COMMAND_RUN_MODES = (
         {"key": "gift_loop", "label": "おくりものループ（※セーブ削除あり）",
-         "builder": _build_gift_loop_tab},
+         "builder": _build_gift_loop_tab,
+         # 2026-12-10 F148 ユーザー「今出している画面でもとりあえず贈り物ループできるようにして」「最優先」:
+         # 副画面の開始の画面の「実行内容」にも出し、主画面のタブと同じ設定の欄・確かめる文で始める
+         "companion": True, "companion_panel": True},
         {"key": "level_helper", "label": "レベリング補助機",
          "builder": _build_level_helper_tab,
          "companion": True},   # 2026-11-23: 副画面の開始の画面でも「実行内容」として選べる
@@ -603,6 +630,18 @@ class ZA_story_Base(ImageProcPythonCommand):
     ZA_STORY_TOWER_38_ELSE_RESET_COUNT = 30
     ZA_STORY_KARASUBA_69_95_BLACK_RESET_SECONDS = 5.0
     ZA_STORY_KARASUBA_69_95_BLACK_GAP_SECONDS = 2.0
+    # 12/18 F155（ユーザー指定「オーダイルがやられた場合にマップ移動でなくリセットでやられる前に戻れるように」）:
+    # 地下水道の戦闘（69〜95）とその前の戦闘（58〜62）で、手持ちの1番目（オーダイル。いわくだきに要る）が倒れたら、
+    # マップ移動（オートセーブ）の前にゲームをリセットし、倒れる前のセーブから始め直す（区間の始めの Step へ）。
+    # 12/17 22:23〜22:37 は 70 で倒れた1番目を選べず、時間切れ→69 のマップ移動を繰り返して、倒れたままセーブされた。
+    # (区間の最初の番号, 最後の番号, リセットの後に始める Step)。58〜62・69〜95 の負けの戻しと同じ戻し先
+    ZA_STORY_KARASUBA_ODAIRU_DOWN_RANGES = (
+        (58, 62, "5_STORY_KARASUBA_58"),
+        (69, 95, "5_STORY_KARASUBA_69"),
+    )
+    # 倒れた印（POKEMON_ZA_DEAD1）が手持ちの欄（POKEMON_ZA_FIELD_W）と一緒に続けて見えた秒。これに届いたらリセットする
+    # （12/17 の主画面の画面で、倒れた1番目 0.897・元気な1番目 0.33。見本の閾値は 0.8）
+    ZA_STORY_KARASUBA_ODAIRU_DOWN_SECONDS = 2.0
     ZA_STORY_YUKARI_48_ITEM_WINDOW_TIMEOUT_SECONDS = 60.0
     ZA_STORY_YUKARI_48_FIELD_TIMEOUT_SECONDS = 10.0
     ZA_STORY_EVENT_ENTRY_RECOVERY_SECONDS_BY_STATE = {
@@ -758,6 +797,32 @@ class ZA_story_Base(ImageProcPythonCommand):
         "7_STORY_GURI_116",
     })
     ZA_STORY_GURI_BLACK_DEFEAT_SECONDS = 90.0
+    # 12/18 F153（ユーザー指摘「なぜエレベーターの選択肢が出ていないのにうまくいったと判断している？（そもそもギルガルドが
+    # なぜ倒せたと判断している？」「止めて直して」）:
+    # - GURI_120: エレベーターの3択（POKEMON_ZA_3_SELECT）を選んだ時だけ 121 へ進む。選べないまま会話だけで FIELD に戻った
+    #   （「エレベータのキーを探そう」。12/18 副画面 03:08）時は、キーを取りに戻る。キーは 117 で取る（クリア回 l_MzEJK1KeM
+    #   2997〜3007秒: ギルガルドの部屋の真ん中から奥の扉を抜け、ガラスケースの前の A でエレベータのキーを得る）。
+    #   12/18 副画面は 600秒の上限で通路から 117 へ進み、キーを取らないまま 120 を「済んだ」として 118→122 を繰り返した。
+    ZA_GURI_ELEVATOR_NO_KEY_TARGET = "7_STORY_GURI_108"
+    # キーを取りに戻った後の 114 で、ギルガルドの会話も戦闘も始まらないままフィールドがこの秒数続いたら 117 へ進む
+    # （ギルガルドは倒し済み。部屋に入るとすぐ会話が出る: 12/18 副画面 02:24:24.5 に部屋へ入り 02:24:25.0 に会話）
+    ZA_GURI_114_NO_KEY_WAIT_SECONDS = 30.0
+    # キーを取りに戻った回の 117 の前進の向き（左スティックの角度）。ギルガルドを倒した後は 113 の出来事（会話）が起きず、113 の
+    # 6手を全部歩いて部屋の奥の扉（真上＝北の細い部屋への入口）の南の端で止まる（12/18 副画面 02:36・04:00・04:03・04:06・04:19 で同じ）。
+    # カメラの向きは地図の視野の扇で北から時計回りに約35°（04:09:58 が33°、04:19:36 が35°、前進中は約41°）。
+    # いつもの 90（カメラの前＝北東）だと扉の右の柱へ当たり続けてキーを取れなかった（04:00〜04:07 の4回）。
+    # 160（北北西）では扉を抜けた直後に細い部屋の西の壁へ当たって止まった（04:13・04:16・04:19・04:23 の4回。04:19 のコマで確認）。
+    # クリア回は勝った後の演出で部屋の真ん中から北を向き、90 で奥の扉を抜けてガラスケースの前でキーを取った（l_MzEJK1KeM 2997〜3007秒）。
+    # 同じ真北へ進むよう、カメラの向き（約38°）の分だけ左へ回した 128 にした。12/18 副画面 04:35:40 に 128 でキーを取り、
+    # 04:36:40 に 120 で3択を選んで地下3階（122 のファイルの部屋）へ進んだ（1回）
+    ZA_GURI_NO_KEY_GLIDE_DIR = 128
+    # それでもキーが取れずにまた戻った回（2回目から）に順に使う向き。野生のポケモンに 113 の歩きを止められて着く所が少しずれた時の
+    # ため、同じ 128 をもう一度、その後はカメラの向きの測りの幅（33〜41°）より広く ±10° を試す（118・138 は実機で未確認）
+    ZA_GURI_NO_KEY_GLIDE_RETRY_DIRS = (128, 118, 138)
+    # GURI_114 で黒い会話（ギルガルドが立ちふさがっている）を見てから、この秒数の内に始まった戦闘はギルガルド戦とみる
+    # （stray にしない）。12/18 副画面: 会話 02:24:25〜31、戦闘の始まり 02:24:46（15秒後）を stray とみて、勝った後に
+    # 114 へ戻った。11/20 の廊下の別の相手（会話の前に始まる戦闘）は会話を見ていないので、今までどおり stray
+    ZA_GURI_114_COMMENT_RECENT_SECONDS = 60.0
     # 敗北ロード中のB上限とは別に、ロード後のポケセン黒Commentを
     # Aで閉じる回数。GURI共有敗戦復旧だけで使用する。
     ZA_STORY_GURI_BLACK_RECOVERY_A_MAX_INPUTS = 30
@@ -977,7 +1042,10 @@ class ZA_story_Base(ImageProcPythonCommand):
         "7_STORY_GURI_103": ("7_STORY_GURI_104", 0),  # TODO_EVENT_ENTRY_RECOVERY[確認中]
         "7_STORY_GURI_107": ("7_STORY_GURI_108", 0),  # TODO_EVENT_ENTRY_RECOVERY[確認中]
         "7_STORY_GURI_112": ("7_STORY_GURI_113", 0),  # TODO_EVENT_ENTRY_RECOVERY[確認中]
-        "7_STORY_GURI_120": ("7_STORY_GURI_121", 0),  # TODO_EVENT_ENTRY_RECOVERY[確認中]
+        # 12/18 F153: 120 で会話が出ないまま120秒たつ（119 の A がエレベーターに当たらなかった）時は、エレベーターに乗っていないので
+        # 121 へ進めず、エレベーターの前（118）からやり直す（以前は 121 へ進み、3択を選ばずに先へ進んでいた）。
+        # 121 と違い「先送り済み」の印（ZA_STORY_FURADARI_COMMENT_SKIP_TARGETS）は付かない。ResetDebug では試さない（除外の表）
+        "7_STORY_GURI_120": ("7_STORY_GURI_118", 0),  # TODO_EVENT_ENTRY_RECOVERY[確認中]
         # 11/27 F037 ユーザー確定「エレベーターの選択肢で確定できているので118でよい」
         # （この表は GURI_108 だったが、実際の戻し先は 10/19 から ZA_STORY_EVENT_ENTRY_RECOVERY_OVERRIDES で 118）。
         # 121（エレベーターの後の移動）も暗転の戻しをやめ、フィールドが見えず進めない時はここで 118 へ戻す
@@ -1213,6 +1281,9 @@ class ZA_story_Base(ImageProcPythonCommand):
         ('white_comment', '6_STORY_YUKARI_28'),
         ('white_comment', '6_STORY_YUKARI_4'),
         ('white_comment', '6_STORY_YUKARI_65'),
+        # 12/18 F153: 120 の白い会話の戻しを 121 から 118 に変えた（以前は先送りの扱いで ResetDebug の対象外だった）。
+        # 3択の会話が開いたまま 118 の地図移動に入らないよう、今までどおり ResetDebug では試さない
+        ('white_comment', '7_STORY_GURI_120'),
         ('white_comment', '7_STORY_GURI_122'),
         ('white_comment', '7_STORY_GURI_128'),
         ('white_comment', '7_STORY_GURI_133'),
@@ -4148,6 +4219,114 @@ class ZA_story_Base(ImageProcPythonCommand):
         "6_STORY_YUKARI_89", "6_STORY_YUKARI_93",
         "2_STORY_TOWER_71", "8_STORY_STORY_LAST_32"})
 
+    # 29回目（確認役 28回目の指摘・問題1・2。相談の結果「案 Y」）: 入口アイコンで終わる戦闘（after が入口アイコンで次へ進む）の
+    # 戦闘前。前の Step が目当ての相手を確かめて A を押してから入る（OUT_HOTEL_Z_82 はタウニーの話しかけの印、GURI_138 は
+    # カフェの扉の印）。目当てへ押した A（前の Step の A、この戦闘前が話しかけの印で押した A）の後、動ける画面（FIELD・A を
+    # 押さなかった話しかけの印）を2回目に見るまでに、ZA_STORY_BATTLE_TARGET_A_SECONDS 秒の内に会話を見ないまま始まった戦闘は、
+    # その A が始めた目当ての1戦とみて stray にしない（会話を見落としただけ。会話の間は別の相手は挑んでこない）。A の印が無い・
+    # 古い時は従来どおり stray。28回目の「案 a」（近づく前に始まった戦闘はすべて目当て）は、前の Step の移動の途中に挑んできた
+    # 別の相手を目当てとみるのでやめた。CANARI_36 は外した（決まった移動 CANARI_35 から入るので目当ての A が無い。目当ての
+    # 1戦を stray と取り違えても、after・戻した戦闘前が目当ての戦闘の後にだけ出る4択で次へ進む）
+    ZA_STORY_BATTLE_BEFORE_ON_SPOT_STATES = frozenset({
+        "1_STORY_OUT_HOTEL_Z_83", "7_STORY_GURI_139"})
+    # 29回目: 目当てへの A から戦闘の始まりまでの上限（秒）。記録では OUT_HOTEL_Z_83 が67〜78秒（11/24・12/14）、GURI_139 が89秒
+    # （11/26。扉と会話を含む）。その約1.5倍
+    ZA_STORY_BATTLE_TARGET_A_SECONDS = 150.0
+    # 30回目（確認役 29回目の指摘・問題2。相談の結果）: 戻した戦闘前で記録の4択が「1回だけ当たる」回がこの回数続いたら、見送りをやめる
+    ZA_STORY_BATTLE_END_PICTURE_ONCE_LIMIT = 5
+    # 30回目（確認役 29回目の指摘・問題4。相談の結果）: 負けた後の入り直しで入口アイコン・ミッション達成を結果にしない間の上限。
+    # ZA_STORY_BATTLE_RETURN_BEFORE_LIMIT（600秒）たち、話しかけの印で A をこの回数押しても戦闘が始まらない時、または下の秒数たった時は、
+    # 負けの取り違え（実は勝っていた）とみて結果の候補にする（戦闘の Step は不明と書く）
+    ZA_STORY_BATTLE_DEFEAT_MARKER_TALKS = 2
+    ZA_STORY_BATTLE_DEFEAT_MARKER_MAX_SECONDS = 1200.0
+    # 31回目（確認役 30回目の指摘・問題1。相談の結果「案P」を絞って入れる）: 負けた後の入り直しで入口アイコン・ミッション達成が映る間は、
+    # 前へ歩かない戦闘前（話しかけの印が見えればその場で A、見えなければ待つ）。負けの取り違え（実は勝っていた）の時に、勝った後の
+    # ホテルの前から目的地の印（次の目的のホテルの扉）へ近づいて扉へ入り、建物の中で戦闘前を回り続けない。主画面のわざと負けの
+    # 直後は使わない（負けは確か）。GURI_139 は再戦にカフェの扉へ近づくので入れない（測るまで30回目のまま）。
+    # 実測（12/14〜15 主画面）: Z_84 の本当の負け7回では、戻ってから再戦まで入口アイコンは一度も映っていない
+    ZA_STORY_BATTLE_DEFEAT_ICON_NO_WALK_STATES = frozenset({"1_STORY_OUT_HOTEL_Z_83"})
+    # 32回目（確認役 31回目の指摘・問題2。相談の結果）: 上の戦闘前で歩かない待ちに入る、入口アイコン（ミッション達成も）が続けて
+    # 当たる回数（1コマの誤一致で本当の再戦を止めない）
+    ZA_STORY_BATTLE_DEFEAT_ICON_HITS = 2
+    # 32回目（確認役 31回目の指摘・問題1。相談の結果）: 負けた後の入り直しで戦闘が始まらない時の中継（既にある戻し先へ。
+    # _ZA_story_battle_defeat_relay）を、戦闘が始まらないまま続けて何回まで使うか。超えたら止めて知らせる
+    # 33回目（確認役 32回目の指摘・問題1。相談の結果）: 超えても止めず、結果の候補（不明）にして戦闘の Step へ渡す
+    ZA_STORY_BATTLE_DEFEAT_RELAY_LIMIT = 2
+    # 33回目（確認役 32回目の指摘・問題2。相談の結果）: Z_83 の歩かない待ちの受け入れで、入口アイコンを0.4秒あけて見る回数
+    ZA_STORY_BATTLE_DEFEAT_ICON_ACCEPT_LOOKS = 3
+    # 33回目（確認役 32回目の指摘・問題4。相談の結果）: 戻した戦闘前で、戦闘の Lv と記録の4択（2回続けて当たる）が同時に映って
+    # 何も送らない回がこの回数続いたら、戦闘の始まりとみて戦闘の Step へ渡す（戦闘の Step が最初の A の前に4択を見直す）
+    ZA_STORY_BATTLE_END_PICTURE_LEVEL_WAIT_LIMIT = 3
+    # 34回目（ユーザー 12/15「ストーリークリア動作に影響なければいれてよい」・案C）: 戦闘前が結果の候補のまま FIELD だけを見続けたら、
+    # 受け入れて戦闘の Step へ渡すまでの秒（_ZA_story_battle_candidate_field_timeout）
+    ZA_STORY_BATTLE_CANDIDATE_FIELD_SECONDS = 60.0
+    # 34回目: 上の秒は、戦闘前が FIELD だけを見た回の間がこの秒より空いたら数え直す（その間に戦闘の Step が別の画面を扱っていた）
+    ZA_STORY_BATTLE_CANDIDATE_FIELD_GAP = 20.0
+    # 34回目（確認役 33回目の指摘・問題2。相談の結果「案2A」）: 戦闘の Step の記録の4択の見張りで、戦闘中の表示（逃げるの印・相手の
+    # ボールの列）が無いと決めるまでに続けて見る回数（_ZA_story_battle_display_absent）
+    ZA_STORY_BATTLE_END_PICTURE_DISPLAY_LOOKS = 3
+    # 35回目（確認役 34回目の指摘・問題1・条件201。相談の結果）: Lv と4択が2回続けて当たり戦闘中の表示が無い状態が、この秒続いた時だけ
+    # 本物の4択とみる（戦闘の始まりは表示が Lv より0.5〜1秒遅れて出る。途中で4択か Lv が外れた・表示を見たら数え直す）
+    ZA_STORY_BATTLE_END_PICTURE_NODISPLAY_SECONDS = 8.0
+    # 35回目（確認役 34回目の指摘・条件202。相談の結果）: CANARI_39 で4択が出ないまま待つ秒（過ぎたら、FIELD なら CANARI_36 の戦闘前・
+    # それ以外なら CANARI_38 の after へ戻す）
+    ZA_STORY_CANARI39_CHOICE_SECONDS = 60.0
+    # 36回目（確認役 35回目の指摘・問題5・条件210。相談の結果）: 戦闘の Step の記録の4択の見張りで、Lv が無い回に4択が当たっても、戦闘中の
+    # 表示（逃げるの印・相手のボールの列）をこの秒以内に見ていれば4択とみない（表示は演出中に一瞬消える）
+    ZA_STORY_BATTLE_END_PICTURE_DISPLAY_RECENT_SECONDS = 5.0
+    # 36回目（確認役 35回目の指摘・問題3(a)・条件208。相談の結果）: CANARI_39 の出口（4択が出ないまま60秒）を、勝ち・負けの記録も4択も
+    # 戦闘も無いままこの回数続けて使い、その回が FIELD なら、4択は済んだ（物語が先へ進んだ）とみて CANARI_40 へ進む（不明と書く。
+    # 戦闘前の600秒と CANARI_39 の60秒を回り続けない）
+    ZA_STORY_CANARI39_FIELD_EXIT_LIMIT = 3
+    # 37回目（確認役 36回目の指摘・条件213・215。相談の結果）: 1〜3択の見本が当たった画面が、カーソルの動いた記録の4択かを確かめる時に、
+    # 十字の上を送る回数の上限（4択ならどこからでも3回で1番目に着く）と、同じ1戦で4択でないと分かった後に確かめ直すまでの秒
+    ZA_STORY_CHOICE_UP_PROBE_TRIES = 3
+    ZA_STORY_CHOICE_UP_PROBE_INTERVAL = 5.0
+    # 38回目（確認役 37回目の指摘・条件224。相談の結果）: 十字の上の確かめを続ける間（"rising"・"unsure" が60秒以内に続く間）の上限。
+    # 上を送った合計か、位置を読めない回（"unsure"）の続いた数が超えたら、今までどおりの入力へ戻す（何も送らないまま止まらない）
+    ZA_STORY_CHOICE_UP_PROBE_SEND_LIMIT = 6
+    ZA_STORY_CHOICE_UP_PROBE_UNSURE_LIMIT = 5
+    # 38回目（確認役 37回目の指摘・条件222。相談の結果）: CANARI_39 の跡の無い FIELD の出口が続いた時に、ゲームを戻す回数
+    # （戻した後も続けば CANARI_40 へ進む）
+    ZA_STORY_CANARI39_NO_SIGN_RESET_LIMIT = 1
+    # 38回目（確認役 37回目の指摘・条件226。相談の結果）: 戦闘の Step で、目当ての戦闘の後にだけ出る終わりの絵（4択）を見たら、
+    # 戻しの記録・見張りが無くても A で選ばず after へ渡す1戦と、その絵
+    ZA_STORY_BATTLE_STEP_TARGET_ONLY_STOPS = {"3_STORY_CANARI_37": ("POKEMON_ZA_4_SELECT",)}
+    # 39回目（確認役 38回目の指摘・条件228・229。Fable（推論「低」）の勧めと、クリア回の実画面 13,173枚（Step の切り替わりの画面）の
+    # 測定）: 十字の上の確かめで段（カーソルから下の項目数）を読む見本は、一致度がこの値以上で、当たった場所（左上）がその段の本物の
+    # 選択肢の位置の時だけ使う。誤一致は一致度 0.90〜0.95 でも多くは位置が違う（3_SELECT の (920,392) が131枚・黒い会話の画面の
+    # (1115,371) 0.88 など）。本物の位置での誤一致は 2_SELECT の 0.85（CANARI_6 のバトルゾーン）・0.9035（W_LANK のバトルゾーン）・
+    # 0.9067（地図の画面）までで、本物の選択肢は 0.939 以上（4択 0.964〜0.995・3択 0.939〜・2択 0.95〜）なので、下限は 0.92 にした。
+    # 本物の位置はクリア回で4段 (1136,325)・(1136,334)、3段 (1118,379〜386)、2段 (1112〜1115,429〜433)。1段（一番下の項目）は本物の
+    # 画面が無く、項目の間隔（約53px）から決めた。左右は ZA_STORY_CHOICE_LEVEL_PLACE_X px まで、上へ・下へは
+    # ZA_STORY_CHOICE_LEVEL_PLACE_Y px まで許す
+    ZA_STORY_CHOICE_LEVEL_MIN_SCORE = 0.92
+    ZA_STORY_CHOICE_LEVEL_PLACES = {1: (1130, 484), 2: (1115, 430), 3: (1118, 379), 4: (1136, 325)}
+    ZA_STORY_CHOICE_LEVEL_PLACE_X = 4
+    ZA_STORY_CHOICE_LEVEL_PLACE_Y = (3, 10)
+    # 39回目（条件228。相談の結果）: 確かめが呼ばれない（選択肢の見本が見えない）間がこの秒数を超えたら、確かめの続き（元の段・
+    # 上の結果を読めていない印）を終える。カーソルを動かした後なら、あきらめた（"giveup"）とする。"giveup" は、続けて呼ばれる間と、
+    # あきらめてから ZA_STORY_CHOICE_UP_PROBE_GIVEUP_HOLD 秒の間は続ける（上を送り直さない・ずれた位置を元の位置と覚え直さない）
+    ZA_STORY_CHOICE_UP_PROBE_GAP_SECONDS = 5.0
+    ZA_STORY_CHOICE_UP_PROBE_GIVEUP_HOLD = 60.0
+    # 39回目（確認役 38回目の指摘・条件220・230。相談の結果と実画面の測定）: 見本が外れる画面でも、1〜4択のどれかの見本が本物の
+    # 選択肢の位置にこの一致度以上で当たれば、選択肢（見本の外れるぼけた4択）の疑いがある。クリア回の黒い会話の画面171枚では、
+    # 本物の位置で 0.65 以上は無い（位置を見ないと、4_SELECT だけで 0.65〜0.75 が40枚あり使えない）
+    ZA_STORY_CHOICE_WEAK_MIN_SCORE = 0.65
+    ZA_STORY_CHOICE_WEAK_PAUSE_SECONDS = 10.0
+    # 39回目（条件230）: 戻した after（select_b）で、見本の当たらない画面へ送った B の後に、選択肢の列と会話の枠が変わらない回が
+    # この回数続いたら、B の効きが無いとみて B を止める（画が変わったら戻す）。画の差は縮小した灰色の平均の差（0〜255）
+    ZA_STORY_AFTER_BLIND_B_UNCHANGED_LIMIT = 20
+    ZA_STORY_CHOICE_REGION_DIFF = 6.0
+    # 39回目（確認役 38回目の指摘・条件230・231。相談の結果）: 目当ての戦闘の後にだけ出る4択で止まった時（CANARI_39 の跡の無い
+    # 出口・戻した after の時間切れ）に、ゲームを戻した後に通し直す Step（ResetDebug の表で CANARI_29・30 をゲームを戻した時の
+    # 戻り先と同じ。セーブは CANARI_29 の前後で昼）。戻した数は ZA_STORY_CANARI39_NO_SIGN_RESET_LIMIT（1回）まで
+    ZA_STORY_CHOICE_STUCK_RESET_STEPS = {"3_STORY_CANARI_37": "3_STORY_CANARI_29"}
+    # 28回目（確認役 27回目の指摘・問題1・3）: 目当ての戦闘の後にだけ出る終わりの絵（CANARI_38 の4択）。stray の後に after が見ても
+    # 目当ての1戦の終わりとみて次へ進み、戻した戦闘前で見たら A で選ばず after の進む先へ渡す。入口アイコン（OUT_HOTEL_Z_85・
+    # GURI_141）は建物の近くならどこでも映るので入れない（stray の後は戦闘前へ戻し、戻した戦闘前は入口アイコンを結果にしない）
+    ZA_STORY_BATTLE_TARGET_ONLY_END_PICTURES = frozenset({"POKEMON_ZA_4_SELECT"})
+
 
     # 値は (復帰先, battle_before成功時の遷移先)。第1要素は30秒待機と
     # battle_functionから連続3回戻った場合の両方で使用する。
@@ -6715,6 +6894,10 @@ class ZA_story_Base(ImageProcPythonCommand):
 
     def ZA_gamereset(self, reset_debug_site=None, title_callback=None):
         """Pokemon ZAを終了・再起動し、通常フィールド復帰まで待つ。"""
+        # 38回目（確認役 37回目の指摘・条件223。相談の結果）: ゲームを戻した時刻を、どの呼び出し元からでも残す（手持ちが出たままの
+        # 戻しなど、立て直しの片づけ（_ZA_story_reset_game_recovery_runtime_state）を通らない戻しも）。CANARI_39 の出口は、これより前の
+        # Canari 戦の跡（勝ちの記録・4択を確かめた時刻）と出口の回数を使わない
+        self._za_story_game_reset_at = time.monotonic()
         queued_debug_site = getattr(
             self, "_za_reset_debug_next_game_reset_site", None)
         if "_za_reset_debug_next_game_reset_site" in getattr(
@@ -7575,11 +7758,161 @@ class ZA_story_Base(ImageProcPythonCommand):
             self.wait(sleeptime)
         return False
     
+    # 2026-12-14 F153（ユーザー指定「バトル時での敗戦・勝の判定が取れるようにしてください（対人、対ポケモン、
+    # （必要があれば最終章(8)）で共通関数としてわけてよい）」）: 戦闘の種類。勝ち負けの印が違うので判定を分ける。
+    # - trainer: 対人戦。勝ち＝賞金のコイン、負け＝黒い暗転＋紺の会話枠（目の前がまっくらになった）。
+    # - pokemon: 対ポケモン（相手がトレーナーでない戦闘）。負け＝黒い画面に紺の枠か選択肢（再挑戦しますか）。
+    # - final: 最終章(8)。表（ZA_STORY_POKEMON_BATTLES_DEFEAT_BLACK）の戦闘は pokemon と同じ見方で、勝ちは表の win。
+    # 表に無い戦闘は、ZA_STORY_BATTLE_SCREEN_POLICIES の kind、「8_」で始まれば final、それ以外は trainer。
+    # 2026-12-14 F153: 戦闘の種類の表（battle_flow_key → trainer / pokemon / final）。表に無い戦闘は
+    # 「8_」で始まれば final、画面の決まり（ZA_STORY_BATTLE_SCREEN_POLICIES）の kind、それも無ければ trainer。
+    # 根拠はクリア回（Switch_No3.zip）の画面:
+    # - YUKARI_78: 相手はジガルデ（トレーナーなし、10/16 07:15）。11/25 の通しで「82 がジガルデ」だったのは
+    #   66 が飛んで Step が1つずれていたため（クリア回の 82 はコインの出る対人戦）
+    # - GURI_115: 相手はギルガルド（戦闘後は経験値の一覧だけ・コインなし、10/16 12:56）
+    # - LAST_6: 8章だがコインの出る対人戦（10/16 13:24）。8章のほかの戦闘（暴走ポケモンとの戦い・最終のメガ戦）だけ final
+    # - TOWER_72: サイドミッション「でっけえホルビー」の大きなホルビーとの戦い（12/14 23:28 副画面の実機。勝った後に
+    #   トレーナーが「あのでっけえホルビーに勝っちまうなんて」。コインは出ない）。画面の決まりの kind は trainer のまま
+    ZA_STORY_BATTLE_KINDS = {
+        "2_STORY_TOWER_72": "pokemon",
+        "6_STORY_YUKARI_78": "pokemon",
+        "7_STORY_GURI_115": "pokemon",
+        "8_STORY_STORY_LAST_6": "trainer",
+    }
+
+    def ZA_battle_kind(self, battle_flow_key, default=None):
+        """戦闘の種類（trainer / pokemon / final）。"""
+        known = ("trainer", "pokemon", "final")
+        key = str(battle_flow_key or "")
+        kinds = getattr(self, "ZA_STORY_BATTLE_KINDS", None) or {}
+        if kinds.get(key) in known:
+            return kinds[key]
+        if key.startswith("8_"):
+            return "final"
+        policy = (getattr(self, "ZA_STORY_BATTLE_SCREEN_POLICIES", None) or {}).get(key) or {}
+        if policy.get("kind") in known:
+            return policy["kind"]
+        if default in known:
+            return default
+        return "trainer"
+
+    def ZA_battle_outcome_next_attempt(self, battle_flow_key):
+        """新しい1戦の始まり（戦闘の表示へ切り替わった・状態を消した）。同じ結果でも次の1戦の分は書く。"""
+        attempts = getattr(self, "_za_battle_outcome_attempts", None)
+        if not isinstance(attempts, dict):
+            attempts = self._za_battle_outcome_attempts = {}
+        key = str(battle_flow_key or "")
+        attempts[key] = attempts.get(key, 0) + 1
+
+    def ZA_battle_outcome_last_result(self, battle_flow_key):
+        """今の1戦で書いた最後の結果（win / defeat / candidate / unknown）。まだ無ければ None。"""
+        key = str(battle_flow_key or "")
+        previous = (getattr(self, "_za_battle_outcome_last", None) or {}).get(key)
+        attempts = getattr(self, "_za_battle_outcome_attempts", None) or {}
+        if not previous or previous.get("attempt") != attempts.get(key, 0):
+            return None
+        return previous.get("result")
+
+    # 確かな勝ちの印（絵・戦闘ごとに決めた勝ちの印）。白い会話の続きなど、戦闘の途中にも出るものは入れない
+    # （入口アイコン completion_icon は建物の近くの戦闘でも映るので入れない。12/14 確認役の指摘）
+    ZA_BATTLE_OUTCOME_STRONG_WIN_SOURCES = frozenset((
+        "coin", "coin_after", "green_comment_victory", "green_comment_after",
+        "coin_stray"))   # 28回目: stray の1戦のコイン（勝ちの扱いはコインと同じ）
+    # 12/15 F153（17回目。確認役 16回目の指摘・問題9）: 戦闘ごとに決めた勝ちの印で書いた勝ち。after が見張らない戦闘でも
+    # 手持ちとみてしまう（勝ちを書いた1戦）のはこれだけ。result_comment_after_active が勝ちになるのは表
+    # ZA_STORY_POKEMON_BATTLES_DEFEAT_BLACK の white_comment の戦闘（最終章）だけで、ほかの戦闘では勝ちの候補。field_* は
+    # 勝っても会話の出ない戦闘の FIELD の勝ち。白い会話の続き（repeated_white_comment_after_active）・入口アイコン
+    # （completion_icon）は戦闘の途中にも出るので入れない
+    ZA_BATTLE_OUTCOME_SPEC_WIN_SOURCES = frozenset((
+        "result_comment_after_active", "field_without_defeat", "event_field_without_defeat"))
+
+    def ZA_battle_outcome_strong_win(self, battle_flow_key):
+        """今の1戦で、確かな印（コイン・終わりの絵・戦闘ごとに決めた緑の会話）で勝ちを確かめたか。
+
+        2026-12-14 F153: 確かめた後の黒い会話・暗い画面は勝った後の物語なので、負けにしない
+        （クリア回の W ランク戦は勝った後の黒い会話を負けとして戻し、相手が見つからずリセットで先へ進んでいた）。"""
+        key = str(battle_flow_key or "")
+        previous = (getattr(self, "_za_battle_outcome_last", None) or {}).get(key)
+        attempts = getattr(self, "_za_battle_outcome_attempts", None) or {}
+        if (not previous or previous.get("attempt") != attempts.get(key, 0)
+                or previous.get("result") != "win"):
+            return False
+        source = str(previous.get("source") or "")
+        # 29回目: stray の1戦の勝ちは後ろに「_stray」が付く（ZA_battle_outcome_note）。印の種類は付ける前の名前で見る
+        base = source[:-len("_stray")] if source.endswith("_stray") else source
+        return (source in self.ZA_BATTLE_OUTCOME_STRONG_WIN_SOURCES
+                or base in self.ZA_BATTLE_OUTCOME_STRONG_WIN_SOURCES
+                or base.startswith("POKEMON_ZA_"))
+
     def ZA_battle_outcome_note(self, kind, result, source, key=None):
-        """戦闘の勝ち負けを同じ書式で残す（kind: trainer / pokemon）。出力欄と、「エラー時の記録」ON の時は記録にも。"""
+        """戦闘の勝ち負けを同じ書式で残す。出力欄と、「エラー時の記録」ON の時は記録にも。
+
+        result: win（勝ち）/ defeat（負け）/ candidate（勝ちの候補。戦闘後の処理が確かめる）/
+        unknown（勝ちも負けも見ないまま次へ進んだ）。
+        2026-12-14 F153: kind は戦闘の種類の表（ZA_battle_kind）を優先する。1戦（戦闘の表示へ切り替わってから次に
+        切り替わるまで）で同じ結果は1回だけ書く（同じ負けを暗転と戻しの2か所で書かない）。書いたら True。
+        """
         if key is None:
             key = getattr(self, "_za_story_pre_step_gate_last_dispatch_state", None) or ""
+        key = str(key)
+        kind_of = getattr(self, "ZA_battle_kind", None)
+        if callable(kind_of):
+            kind = kind_of(key, default=kind)
+        now = time.monotonic()
+        attempts = getattr(self, "_za_battle_outcome_attempts", None)
+        if not isinstance(attempts, dict):
+            attempts = self._za_battle_outcome_attempts = {}
+        last_notes = getattr(self, "_za_battle_outcome_last", None)
+        if not isinstance(last_notes, dict):
+            last_notes = self._za_battle_outcome_last = {}
+        attempt = attempts.get(key, 0)
+        previous = last_notes.get(key)
+        # 戦闘の状態を使わない戦闘（メガ戦など。1戦の区切りが無い）は、同じ結果を20秒以内だけ重ねない
+        if (previous and previous.get("result") == result
+                and ((attempt > 0 and previous.get("attempt") == attempt)
+                     or now - float(previous.get("at") or 0.0) < 20.0)):
+            if attempt == 0:
+                # 12/14 確認役の指摘: 続けて出る同じ結果は、最後に出た時から20秒（20秒ごとに重ねて書かない）
+                previous["at"] = now
+            return False
+        # 12/14 確認役の指摘: 同じ1戦で勝ち・負けを書いた後の候補・不明は書かない（初戦の終わりの絵の候補が
+        # コインの勝ちを上書きし、after が勝ちを書き直していた）
+        if (attempt > 0 and previous and previous.get("attempt") == attempt
+                and previous.get("result") in ("win", "defeat")
+                and result in ("candidate", "unknown")
+                # 30回目（確認役 29回目の指摘・問題4）: 負けた後の入り直しで、上限まで再戦が始まらず入口アイコン・ミッション達成で
+                # 進む時の不明（completion_icon_after_defeat）は、その負けの後にも書く（負けの取り違えの疑いを後で見直せるよう
+                # 残す。戦闘は始まっていないので1戦の番号は同じ。after はこの不明を勝ちに書き直さない）
+                and not (result == "unknown" and previous.get("result") == "defeat"
+                         # 34回目（模擬で発見）: 戦闘前が負けた後に結果を受け入れた不明（accepted_without_battle。戦闘の Step が
+                         # 話しかけの印・会話より先に見るので、入口アイコンが映っていてもこの名前になる）も同じく負けの後に書く
+                         # （33回目までは、負けを書いた1戦の後の不明として書かれず、取り違えの疑いが記録に残らなかった）
+                         and str(source) in ("completion_icon_after_defeat", "accepted_without_battle",
+                                             "candidate_field_timeout"))):   # 35回目
+            return False
+        # 29回目（確認役 28回目の指摘・問題6）: stray の1戦（会話の前に始まった別の相手との戦闘）の勝ちは、どこで書いても名前の
+        # 後ろに「_stray」を付ける（after のコイン・戦闘の Step の入口アイコンなど。目当ての1戦の勝ちと見分ける）。負け・不明・
+        # 候補には付けない。印の種類を見る所（確かな勝ち・戦闘ごとの勝ちの印）は付ける前の名前で見る
+        if result == "win" and "stray" not in str(source):
+            flow = (getattr(self, "_za_story_battle_flows", None) or {}).get(key)
+            if isinstance(flow, dict) and flow.get("stray_return"):
+                source = "{}_stray".format(source)
+        last_notes[key] = {"result": result, "attempt": attempt, "at": now, "source": source}
         message = "[BATTLE_OUTCOME] {} kind={} result={} source={}".format(key, kind, result, source)
+        # （1戦の区切りが無い戦闘＝メガ戦などは、負けの後の再挑戦で勝つのが普通なので付けない）
+        if (attempt > 0 and previous and previous.get("attempt") == attempt
+                and previous.get("result") in ("win", "defeat") and result in ("win", "defeat")):
+            # 同じ1戦で勝ちと負けの両方が出た（どちらかの見方が誤り）。後で見直せるよう前の結果も残す
+            message += " prev={}".format(previous.get("result"))
+        # 2026-12-14 F153: 主画面と副画面で同じ記録（capture_trace.txt）に書くので、どちらの Switch かを接続先で残す
+        # （勝ち負けの場面を画面ごとの動画にまとめるため）。読めない時は付けない。
+        try:
+            sender = getattr(getattr(self, "keys", None), "ser", None)
+            port = getattr(getattr(sender, "ser", None), "port", None)
+        except Exception:
+            port = None
+        if port:
+            message += " port={}".format(port)
         print(message)
         trace = getattr(self, "_za_trace", None)
         if callable(trace):
@@ -7590,6 +7923,7 @@ class ZA_story_Base(ImageProcPythonCommand):
             if not isinstance(wins, set):
                 wins = self._za_battle_wins = set()
             wins.add(str(key))
+        return True
 
     def ZA_mega_evolution_battle_mode_select(
             self, mode=0, usenum=1,
@@ -10725,6 +11059,40 @@ class ZA_story_Base(ImageProcPythonCommand):
                 "POKEMON_ZA_4_SELECT",
             ) if self.ZA_mega_mode5_defeat_select_confirmed(picture)), "")
 
+    def ZA_mega_mode5_defeat_candidate_visible(self):
+        """候補の印を見ずに、今の画面の黒Comment／敗戦SELECTだけを返す。"""
+        if (not getattr(self, "_za_mega_mode5_defeat_sequence_active", False)
+                or not self.ZA_mega_mode5_defeat_ui_clear()):
+            return ""
+        if self.ZA_mega_mode5_defeat_black_comment_confirmed():
+            return "POKEMON_ZA_TEXT_BLACK_COMMENT"
+        return next((
+            picture for picture in (
+                "POKEMON_ZA_3_SELECT_TUTORIAL",
+                "POKEMON_ZA_3_SELECT",
+                "POKEMON_ZA_4_SELECT",
+            ) if self.ZA_mega_mode5_defeat_select_confirmed(picture)), "")
+
+    def ZA_mega_mode5_defeat_retry_confirmed_in_latch(self):
+        """今の負けの扱い（黒背景の確認から）の間に、再挑戦の選択肢を選んだか返す。"""
+        since=float(getattr(
+            self, "_za_mega_mode5_defeat_background_since", 0.0))
+        answered_at=float(getattr(
+            self, "_za_mega_mode5_retry_menu_answered_at", 0.0))
+        return since > 0.0 and answered_at >= since
+
+    def ZA_mega_mode5_stale_candidate_note(self, key, detection, action):
+        """残った印の扱いの記録を、内容が変わった時か30秒ごとだけ出す。"""
+        now=time.monotonic()
+        if (key == getattr(self, "_za_mega_mode5_stale_candidate_note", "")
+                and now < float(getattr(
+                    self, "_za_mega_mode5_stale_candidate_note_at", 0.0))
+                + 30.0):
+            return
+        self._za_mega_mode5_stale_candidate_note=key
+        self._za_mega_mode5_stale_candidate_note_at=now
+        self.ZA_mega_mode5_trace(detection, action, force=True)
+
     def ZA_mega_mode5_defeat_event_name_recovery_ready(self):
         """残留した敗戦ラッチから最終イベントの名称確認へ退避できるか返す。"""
         if (not getattr(self, "_za_mega_last_battle_mode", False)
@@ -10734,18 +11102,31 @@ class ZA_story_Base(ImageProcPythonCommand):
                     self, "_za_mega_mode5_event_attack_wait_field", False)):
             return False
 
-        # 遅れて表示された実SELECT／黒Commentを必ず優先する。
+        # ボス名が見えない時は名称救済に入らない。本当の負けの黒い画面には
+        # ボス名が出ないので（12/18 副画面 LAST_48 の負けの動画4本）、先に
+        # 見て、負けの画面で黒Comment／SELECTの照合を重ねない。
+        if not self.image_check("POKEMON_ZA_LAST_BATTLE_NAME"):
+            self._za_mega_mode5_last_name_no_hard_since=0.0
+            self._za_mega_mode5_last_name_last_seen_at=0.0
+            return False
+        # 遅れて表示された実SELECT／黒Commentを必ず優先する（今の画面で見る）。
         # 黒背景単独は敗戦確定ではないため、名称救済を阻止しない。
-        if self.ZA_mega_mode5_defeat_candidate_picture():
+        # 出来事の暗転・会話で立った候補の印は、画面から消えても残る。印で
+        # 判断すると、ボス名が見えていても名称救済へ入れず、黒背景のA送りを
+        # 続けて止まる（12/18 副画面 LAST_48、07:20〜07:58）。
+        if self.ZA_mega_mode5_defeat_candidate_visible():
+            self._za_mega_mode5_last_name_no_hard_since=0.0
+            self._za_mega_mode5_last_name_last_seen_at=0.0
+            return False
+        # 本当の負けで再挑戦の選択肢を選んだ後（同じ負けの扱いの間）は、
+        # 従来どおり残った印で名称救済を止め、FIELD復帰を待つ。
+        if (getattr(self, "_za_mega_mode5_defeat_candidate_picture", "")
+                and self.ZA_mega_mode5_defeat_retry_confirmed_in_latch()):
             self._za_mega_mode5_last_name_no_hard_since=0.0
             self._za_mega_mode5_last_name_last_seen_at=0.0
             return False
         if getattr(
                 self, "_za_mega_mode5_event_name_ui_missing_latched", False):
-            self._za_mega_mode5_last_name_no_hard_since=0.0
-            self._za_mega_mode5_last_name_last_seen_at=0.0
-            return False
-        if not self.image_check("POKEMON_ZA_LAST_BATTLE_NAME"):
             self._za_mega_mode5_last_name_no_hard_since=0.0
             self._za_mega_mode5_last_name_last_seen_at=0.0
             return False
@@ -11021,19 +11402,66 @@ class ZA_story_Base(ImageProcPythonCommand):
         # 黒Commentがなければ、黒背景単独の一致にかかわらずラッチを保持し
         # 既存の名称5秒確認→ZL→4技UI再確認を優先する。名称確認中に
         # SELECTが遅れて出れば、次周で通常の敗戦処理へ戻る。
+        # 出来事の暗転・会話で立った候補の印は、画面から消えても残る。印が
+        # あると名称5秒→ZL→4技の確認がすべて中止になり、黒背景のA送りを
+        # 続けて止まる（12/18 副画面 LAST_48、07:20〜07:58）。会話・メニュー・
+        # R_push が名前と一緒に見える間は、印を残して従来の負けの扱い
+        # （主ループの画面の処理）へ渡す。
+        stale_candidate=str(getattr(
+            self, "_za_mega_mode5_defeat_candidate_picture", ""))
+        if stale_name_recovery and stale_candidate:
+            stale_blocker=(
+                self.ZA_mega_mode5_event_attack_blocked()
+                or ("POKEMON_ZA_R_push"
+                    if self.image_check("POKEMON_ZA_R_push") else ""))
+            if stale_blocker:
+                stale_name_recovery=False
+                self._za_mega_mode5_last_name_no_hard_since=0.0
+                self._za_mega_mode5_last_name_last_seen_at=0.0
+                self.ZA_mega_mode5_stale_candidate_note(
+                    "KEPT:" + stale_blocker,
+                    "DEFEAT_STALE_CANDIDATE_KEPT",
+                    "{} の印は残す（{} が見える）。従来の負けの扱いへ".format(
+                        stale_candidate, stale_blocker))
         if stale_name_recovery:
+            if stale_candidate:
+                # 確かめる間だけ印を外す。4技の画面が出なければ元に戻す。
+                self._za_mega_mode5_defeat_candidate_picture=""
+                self.ZA_mega_mode5_stale_candidate_note(
+                    "BYPASS",
+                    "DEFEAT_STALE_CANDIDATE_BYPASS",
+                    "{} の印が残り画面には無い。ボス名あり→名前5秒→ZL→4技を確かめる".format(
+                        stale_candidate))
             event_result=self.ZA_mega_mode5_event_lockon_bootstrap(
                 nofiled,
                 resume_screen_detected=True,
                 field_screen_detected=False,
                 allow_missing_field_fallback=True,
                 require_name_lockon=True)
+            stale_fallback=False
+            if (stale_candidate
+                    and event_result not in (
+                        "POKEMON_ZA_LAST_BATTLE_MOVE_UI",
+                        "EVENT_ATTACK_UI_MISSING_AFTER_ZL")
+                    and not getattr(
+                        self, "_za_mega_mode5_defeat_candidate_picture", "")):
+                # 4技の画面を確かめられなかった（待ち・妨げ・中止）間は印を戻す。
+                self._za_mega_mode5_defeat_candidate_picture=stale_candidate
+                # 名前5秒を数えている間だけ待つ。それ以外は従来の負けの扱いへ。
+                stale_fallback=event_result not in (
+                    "WAIT_LAST_BATTLE_NAME_5S", "WAIT_EVENT_ATTACK_UI")
             self.ZA_MOVE_LStick(dir1,dir2,dir3,dir4,1,"END")
             self.ZA_MOVE_SEE(action="END",in_see_r=see_r)
             if event_result == "POKEMON_ZA_LAST_BATTLE_MOVE_UI":
                 # 実入力直前／途中の遅延SELECTも止められるよう、敗戦
                 # ラッチは最初の固有技入力が成功するまで維持する。
                 self.ZA_mega_mode5_field_wait_reset()
+                if stale_candidate:
+                    self.ZA_mega_mode5_trace(
+                        "DEFEAT_STALE_CANDIDATE_CLEARED",
+                        "{} の印を外した（ボス名5秒→ZL→4技の画面を確認）".format(
+                            stale_candidate),
+                        force=True)
                 self.ZA_mega_mode5_trace(
                     "DEFEAT_EVENT_NAME_LOCKON",
                     "defeat SELECT absent; boss name 5s -> ZL move UI",
@@ -11046,10 +11474,18 @@ class ZA_story_Base(ImageProcPythonCommand):
                 return "waiting"
             if event_result != "WAIT_EVENT_ATTACK_UI":
                 self.ZA_ZL_ACTION("END")
-            self.ZA_mega_mode5_trace(
-                "DEFEAT_EVENT_NAME_RECOVERY",
-                "stale defeat latch; wait boss name 5s before ZL")
-            return "waiting"
+            if not stale_fallback:
+                self.ZA_mega_mode5_trace(
+                    "DEFEAT_EVENT_NAME_RECOVERY",
+                    "stale defeat latch; wait boss name 5s before ZL")
+                return "waiting"
+            # 名前5秒を数えていない（対象外・妨げ・ZL後の別画面）時は、戻した
+            # 印で従来の負けの扱い（主ループの画面の処理）へ渡す。
+            self.ZA_mega_mode5_stale_candidate_note(
+                "FALLBACK:" + str(event_result or "NONE"),
+                "DEFEAT_STALE_CANDIDATE_KEPT",
+                "{} の印を戻す（{}）。従来の負けの扱いへ".format(
+                    stale_candidate, event_result or "名前5秒の対象外"))
 
         defeat_state=self.ZA_mega_mode5_defeat_wait_update()
         if defeat_state == "defeat":
@@ -12212,6 +12648,9 @@ class ZA_story_Base(ImageProcPythonCommand):
                 kind, menu["rows"], menu["selected"], target))
             return "moved"
         if ack["attempts"] >= 3:
+            # 2026-12-14 F153（見張りなしの通し）: 回数を残したまま例外にすると、やり直しの1回目ですぐ同じ例外になり、
+            # 例外の上限（9回）に短い時間で届いて Command が止まる。回数を消して、やり直しでもう一度3回まで送る
+            self._za_mega_retry_menu_ack = None
             raise RuntimeError("MEGA retry menu did not close after 3 confirmed A inputs")
         ack["attempts"] += 1
         ack["retry_at"] = now + 0.8
@@ -15704,6 +16143,9 @@ class ZA_story_Base(ImageProcPythonCommand):
                 if last_battle_mode and retry_menu_step in {"moved", "confirmed"}:
                     # This early menu path must prepare the same new battle
                     # state as the existing choice/comment guard below.
+                    # 本当の負けの再挑戦の選択肢を選んだ時刻。同じ負けの扱いの
+                    # 間は、残った印を名称救済で外さない（12/18 F153）。
+                    self._za_mega_mode5_retry_menu_answered_at=time.monotonic()
                     self.ZA_mega_mode5_transition(
                         "RETRY_SELECTION", "retry menu geometry confirmed")
                     self._za_mega_mode5_battle_active = False
@@ -19460,11 +19902,14 @@ class ZA_story_Base(ImageProcPythonCommand):
         # FIELDまたは実戦闘表示なら復旧元114／116へ戻して通常判定を再開する。
         # 例外（12/4 F110）: ポケモンセンターの受付の白い会話を見た時だけは進める。
         if phase == "WAIT_GURI_OUTCOME":
+            _note = getattr(self, "ZA_battle_outcome_note", None)
             if self.image_check("POKEMON_ZA_TEXT_BLACK_COMMENT"):
                 recovery["black_comment_confirmed"] = True
                 recovery["phase"] = "CLOSE_COMMENT"
                 recovery["close_count"] = 0
                 phase = "CLOSE_COMMENT"
+                if callable(_note):  # 2026-12-14 F153: 2〜4択の後に黒い会話＝負けが確定
+                    _note(None, "defeat", "guri_select_black_comment", key="7_STORY_GURI_115")
                 recovery_log(
                     "[GURI_DEFEAT_RECOVERY] black comment confirmed; "
                     "continue shared defeat recovery")
@@ -19491,6 +19936,8 @@ class ZA_story_Base(ImageProcPythonCommand):
                     recovery["phase"] = "CLOSE_COMMENT"
                     recovery["close_count"] = 0
                     phase = "CLOSE_COMMENT"
+                    if callable(_note):  # 2026-12-14 F153: 負けてポケモンセンターへ戻された
+                        _note(None, "defeat", "guri_pokemon_center", key="7_STORY_GURI_115")
                     recovery_log(
                         "[GURI_DEFEAT_RECOVERY] conversation {} without black "
                         "comment (Pokemon Center); close with B and continue "
@@ -20087,6 +20534,12 @@ class ZA_story_Base(ImageProcPythonCommand):
         self._za_story_mapping_goto_watch = None
         self._za_story_mapping_goto_recovery = None
         self._za_story_battle_flows = {}
+        self._za_story_battle_target_a = {}   # 29回目: 目当てへの A の時刻（ゲームを戻したら使わない）
+        # 37回目（確認役 36回目の指摘・条件214。相談の結果）: CANARI_39 の出口の回数と Canari 戦を済ませた跡は、ゲームを戻したら消す
+        # （戦闘前のセーブへ戻った後に、戻す前の勝ちの記録で CANARI_40 へ進まない。戻した時刻より前の記録は跡にしない）
+        self._za_canari39_rounds = None
+        self._za_canari39_wait = None
+        self._za_canari39_reset_at = time.monotonic()
         self._za_story_event_marker_missing_counts = {}
         self._za_story_battle_return_counts = {}
         self._za_story_battle_active_states = set()
@@ -20412,11 +20865,11 @@ class ZA_story_Base(ImageProcPythonCommand):
             return None
 
         now = time.monotonic()
+        dialogue_open = getattr(self, "_ZA_story_reset_debug_dialogue_open", None)
         if (not isinstance(wait_state, dict)
                 or wait_state.get("key") != key):
             # A移動の戻し（既存の地点を流用しないもの）は、会話中に始めない。
             # 会話は Step 本体が送り、FIELD に戻った時に通常どおり判定する。
-            dialogue_open = getattr(self, "_ZA_story_reset_debug_dialogue_open", None)
             if (spec.get("recovery_kind") == "movement_a" and callable(dialogue_open)
                     and dialogue_open()):
                 self._za_reset_debug_wait_state = None
@@ -20444,6 +20897,24 @@ class ZA_story_Base(ImageProcPythonCommand):
                     key[0], key[1], key[2], key[3],
                     float(getattr(
                         self, "ZA_RESET_DEBUG_SAVE_WAIT_SECONDS", 20.0))))
+
+        elif (spec.get("recovery_kind") == "movement_a" and callable(dialogue_open)
+                and dialogue_open()):
+            # 12/18 GURI_54: 待ちを始めた時は A の後の暗転中で会話がまだ無く、20秒の待ちの間に会話が開いた。
+            # そのまま実行すると会話の最中に地図を開こうとし、入力の無いまま会話の画面で止まる
+            # （11/12 も同じ所で同じ形）。待ちの間と実行の直前にも会話を見て、開いていたら戻しをやめ、
+            # 会話は Step 本体に送らせる（FIELD に戻って同じ Step にいれば、その時に改めて待ちから始める）。
+            message = (
+                "[RESET_DEBUG] CANCEL dialogue_open kind={} state={} target={} "
+                "elapsed={:.1f}").format(
+                    key[0], key[1], key[2], now - float(wait_state["started_at"]))
+            print(message)
+            # 見張りなしの通しでも後から追えるように、記録にも残す（「エラー時の記録」が ON の時だけ書かれる）
+            trace = getattr(self, "_za_trace", None)
+            if callable(trace):
+                trace(message)
+            self._za_reset_debug_wait_state = None
+            return None
 
         wait_seconds = max(0.0, float(getattr(
             self, "ZA_RESET_DEBUG_SAVE_WAIT_SECONDS", 20.0)))
@@ -20589,6 +21060,12 @@ class ZA_story_Base(ImageProcPythonCommand):
     def ZA_story_event_entry_recovery_step(
             self, current_state, state_functions):
         """町イベントへ入れなかったStepを、指定時間後に復帰先へ移す。"""
+        # 12/15 F153（25回目。確認役 24回目の指摘）: Step が替わったことを戦闘の戻しの記録へ知らせる（戻した後の戦闘前の上限は
+        # 別の Step にいた間を数えない・次の Step へ着いたら戻した回数と上限を消す）。下の早い戻り（やられた時の立て直し・
+        # ResetDebug のリセット）より先に呼ぶ
+        battle_step_seen = getattr(self, "_ZA_story_battle_return_step_seen", None)
+        if callable(battle_step_seen):
+            battle_step_seen(current_state)
         # 11/26 F027: GURI_38〜43 でやられた時は、戻しの途中（マップ移動待ち）でも先に会話を進めてやり直す
         guri43_defeat = getattr(self, "_ZA_story_guri43_defeat_restart", None)
         if callable(guri43_defeat):
@@ -20796,6 +21273,9 @@ class ZA_story_Base(ImageProcPythonCommand):
                 return matched
 
             self.image_check = observed_image_check
+        # 12/18 F153: 戦闘の前の Step が「出来事の印が無い時の戻し」を返したかの知らせ（下の battle_before で使う）。
+        # 前の周回の知らせを持ち越さないよう、Step 本体を呼ぶ前に消す
+        self._za_story_event_marker_fallback_fired = None
         try:
             next_state = state_function()
         finally:
@@ -20805,6 +21285,9 @@ class ZA_story_Base(ImageProcPythonCommand):
                 else:
                     del self.image_check
 
+        marker_fallback_fired = getattr(
+            self, "_za_story_event_marker_fallback_fired", None)
+        self._za_story_event_marker_fallback_fired = None
         movement_recovery=getattr(self,"ZA_story_movement_a_timeout_recovery",None)
         if callable(movement_recovery):
             recovered=movement_recovery(current_state,next_state)
@@ -21025,9 +21508,20 @@ class ZA_story_Base(ImageProcPythonCommand):
             if current_state in battle_before_exempt:
                 timers.pop(current_state, None)
                 return next_state
-            return self._ZA_story_event_entry_recovery_timeout(
+            resolved_state = self._ZA_story_event_entry_recovery_timeout(
                 current_state, recovery_target, next_state,
                 "battle_before", timers)
+            if (marker_fallback_fired
+                    and next_state == marker_fallback_fired
+                    and next_state != current_state
+                    and resolved_state == next_state):
+                # 12/18 F153: 出来事の印が無い時の戻し（LAST_16 → LAST_14_0 など）で戻し先から歩き直す時は、
+                # 時間切れで戻す時と同じく数え始めを消す。残すと、歩き直して同じ Step に着いた時に前回からの
+                # 経過時間を引き継ぎ、着いた直後に時間切れで戻してしまう（12/18 23:06:39 主画面 LAST_16。
+                # その直後に出来事の会話が始まり、会話を送らない LAST_14_0 で止まった）。
+                # 同じ回に時間切れが先に来た時（結果が時間切れの戻し先）は、これまで通りそちらに任せる
+                timers.pop(current_state, None)
+            return resolved_state
 
         return next_state
 
@@ -21929,6 +22423,11 @@ class ZA_story_Base(ImageProcPythonCommand):
         key = str(battle_flow_key)
         if key not in {"2_STORY_TOWER_72", "2_STORY_W_LANK", "2_STORY_ABSOL"}:
             return False
+        # 24回目（確認役 23回目の指摘・小さな穴）: 会話の前に始まった別の相手との戦闘（stray）の黒い会話は、目当ての1戦の
+        # わざと負けの印にしない（23回目に守り・after の負け・わざと負けを済ませる関数で外したのと同じ）
+        flows = getattr(self, "_za_story_battle_flows", None) or {}
+        if (flows.get(battle_flow_key) or flows.get(key) or {}).get("stray_return"):
+            return False
         if not bool(getattr(self, "BATTLE_DEBUG", False)):
             return False
         debug_state = getattr(self, "_za_battle_debug_states", {}).get(key, {})
@@ -21951,6 +22450,12 @@ class ZA_story_Base(ImageProcPythonCommand):
         completed = getattr(self, "_za_battle_debug_completed", None)
         if (not debug_state.get("started") or debug_state.get("completed")
                 or (isinstance(completed, set) and key in completed)):
+            return False
+        # 23回目（確認役 22回目の指摘・問題2）: 会話の前に始まった別の相手との戦闘（stray）の負けは、目当ての戦闘のわざと負けに
+        # 数えない（目当ての相手との1戦でわざと負ける）
+        flows = getattr(self, "_za_story_battle_flows", None) or {}
+        flow = flows.get(battle_flow_key) or flows.get(key) or {}
+        if flow.get("stray_return"):
             return False
         black_reasons = {
             "black_comment_defeat_before", "black_comment_defeat_before_renda",
@@ -22048,6 +22553,11 @@ class ZA_story_Base(ImageProcPythonCommand):
             debug_state["last_action"] = ""
 
         if debug_state.get("completed") or key in debug_completed:
+            return False
+        # 23回目（確認役 22回目の指摘・問題2）: 会話の前に始まった別の相手との戦闘（stray）では、わざと負けを使わない（守りが
+        # 暗転を見て「済んだ」にすると、目当ての相手との1戦でわざと負けない）。stray は普通に戦い、戻った後の目当ての1戦で負ける
+        if flow_state.get("stray_return"):
+            log_action("STRAY_BATTLE_FIGHT_NORMALLY")
             return False
 
         first_defeat_picture = ""
@@ -22218,10 +22728,87 @@ class ZA_story_Base(ImageProcPythonCommand):
     # 64 から 移動→戦闘前→戦闘→戦闘後 の並びが続き、どの Step でどの相手と戦うかがずれることがある（勝利判定も漏れる。66 は
     # 勝ち負けが残らなかった）ので、区間の戦闘すべてに入れる（ユーザー指定「周辺のバトルすべてで一旦対応が必要なはず」）
     ZA_YUKARI_SEND_LEFT_KEYS = frozenset("6_STORY_YUKARI_{}".format(n) for n in (66, 70, 74, 78, 82, 86, 90, 94))
+    # 12/15 F153: 場のポケモンがやられた後、次を選ぶ画面（SELECT）が出ない戦闘（相手がポケモン）で、上入力で次を出す戦闘と、
+    # 1戦で押す上限（3秒おき）。TOWER_72（でっけえホルビー）は主画面で次を出さないまま3回続けて負けた（02:42〜02:47）
+    # 12/15 確認役: 相手がポケモンの戦闘（種類の表の YUKARI_78 ジガルデ・GURI_115 ギルガルド）と、最終章の6戦
+    # （battle_mode=1。攻撃の繰り返しの中では FIELD_W で上を押すが、繰り返しを抜けた後に倒れると誰も押さない）にも使う
+    ZA_STORY_SEND_NEXT_PARTNER_KEYS = frozenset((
+        "2_STORY_TOWER_72", "6_STORY_YUKARI_78", "7_STORY_GURI_115",
+        "8_STORY_STORY_LAST_12", "8_STORY_STORY_LAST_17", "8_STORY_STORY_LAST_24",
+        "8_STORY_STORY_LAST_30", "8_STORY_STORY_LAST_34", "8_STORY_STORY_LAST_42"))
+    # 12/15 確認役: 負けの後に手持ちが出たままのフィールドで、目的地の印が映らない時に戦闘前へ戻すまでの秒
+    ZA_STORY_DEFEAT_PARTNER_FIELD_LIMIT = 60.0
+    # 12/15 F153（13回目。確認役 12回目の指摘）: 上の秒は Lv が3秒消えると数え直すので、負けの後に手持ちの扱いへ入ってからの
+    # 合計（数え直さない）の上限も置く。表示の出ない戦闘で選択肢なしに本当の再戦が始まった時も、この秒で戦闘前から戦い直す
+    ZA_STORY_DEFEAT_PARTNER_TOTAL_LIMIT = 120.0
+    # 12/15 F153（14回目。確認役 13回目の指摘）: 戦闘前の手持ちの見張りは、上の60秒をこの回数続けてもしまえなければ打ち切る
+    # （15回目。確認役 14回目の指摘: 例外にすると、戦闘前の Step は action 4 の戻し先が無いので同じ Step のやり直しになり、
+    # 1時間に9回目（約27分）で止まる。打ち切った後は従来どおり Lv を戦闘の始まりにし、その戦闘では見張りを再開しない）
+    ZA_STORY_PARTNER_WATCH_TIMEOUTS = 3
+    # 12/15 F153（16回目。確認役 15回目の指摘）: 目的地の印の所で手持ちがしまえないまま戦闘前へ戻した回数がこれに達したら、
+    # その戦闘で1回だけゲームを戻す（打ち切った後の往復に上限が無かった）
+    ZA_STORY_PARTNER_STUCK_RETURN_LIMIT = 3
+    # 12/15 F153（15回目。確認役 14回目の指摘）: 戦闘前・after の「手持ちが出たままか」の見張りをしない戦闘。逃げるの印も
+    # 相手のボールの列も出ない戦闘（相手がポケモン・最終章・アブソル）と、戦闘中に左下の手持ちの欄を見て次を出す戦闘
+    # （ユカリの連戦・最終章の battle_mode=1）は、戦闘の始まりの Lv を手持ちと取り違えるおそれがある（12/15 の勝ち負けの
+    # 動画は1〜2章だけで、これらの戦闘は確かめていない）。従来どおり Lv を戦闘の始まりにする（クリア回はこの形で通った）。
+    # 種類の表で pokemon・final の戦闘、ユカリの連戦（ZA_YUKARI_SEND_LEFT_KEYS）、次を出す戦闘（ZA_STORY_SEND_NEXT_PARTNER_KEYS）
+    # に加えて、ここに書いた戦闘を外す
+    ZA_STORY_PARTNER_WATCH_EXCLUDED_KEYS = frozenset(("2_STORY_ABSOL",))
+    # 上の見分けで外れる戦闘のうち、12/15 の動画で戦闘中に地図の判定が真の Lv のコマが0だった戦闘（見張る）
+    ZA_STORY_PARTNER_WATCH_VERIFIED_KEYS = frozenset(("2_STORY_TOWER_72",))
+    # 12/15 F153（21回目。確認役 20回目の指摘・条件131。20回目の章での絞り込みはやめた）: 勝ち負けの動画（12/14〜15 の両画面
+    # 101本）で、戦闘中に地図の判定が真の Lv が無いことを確かめた戦闘。ここに無い見張る戦闘（3〜8章の対人戦・1〜2章の録画に
+    # 無い戦闘）は、Lv＋地図の判定が真＋戦闘の表示なしが続けて ZA_STORY_PARTNER_UNRECORDED_STEADY_SECONDS 秒そろうまで手持ちと
+    # みない（動画85本で、戦闘中に Lv があり表示の無い状態が続いたのは最長4.5秒・そのうち地図の判定が真のコマは0）
+    ZA_STORY_PARTNER_WATCH_RECORDED_KEYS = frozenset((
+        "1_STORY_SECOND_BATTLE", "1_STORY_THIRD_BATTLE", "1_STORY_OUT_HOTEL_Z_84",
+        "2_STORY_TOWER_28", "2_STORY_TOWER_72", "2_STORY_TOWER_82", "2_STORY_W_LANK", "2_STORY_W_LANK_MOVE4",
+        "2_STORY_X_LANK_MOVE4", "2_STORY_X_LANK_MOVE12", "2_STORY_Y_LANK_MOVE4"))
+    ZA_STORY_PARTNER_UNRECORDED_STEADY_SECONDS = 10.0
+    # 21回目（確認役 20回目の指摘・条件132）: 戦闘の Step で Lv＋地図の判定が真＋戦闘の表示なしが続いた時の上限（秒）。対人戦と、
+    # この1戦で戦闘の表示を見た戦闘は180秒、表示の出ない戦闘（ポケモン・最終章で表示を見ていない1戦）は600秒
+    ZA_STORY_BATTLE_STEP_PARTNER_FIELD_LIMIT = 180.0
+    ZA_STORY_BATTLE_STEP_PARTNER_FIELD_LIMIT_NO_DISPLAY = 600.0
+    # 22回目（確認役 21回目の指摘・足りない条件）: 地図の判定によらず、戦闘の Step で Lv があり戦闘の表示の無い状態が続いた時の
+    # 上限（秒）。この1戦で表示を見た戦闘は180秒（動画85本で、戦闘中に Lv があり表示の無い状態が続いたのは最長4.5秒）、
+    # 表示を見ていない1戦は900秒（表示の出ない戦闘も、地図の判定が外れたまま手持ちが出ている時に上限なく攻撃しない）
+    ZA_STORY_BATTLE_STEP_NO_DISPLAY_LIMIT = 180.0
+    ZA_STORY_BATTLE_STEP_NO_DISPLAY_LIMIT_UNSEEN = 900.0
+    # 22回目（確認役 21回目の指摘・条件128）: 録画に無い見張る戦闘で、手持ちがしまえないまま「不明」のまま次へ進むまでの秒
+    # （録画で確かめた戦闘・見張らない戦闘・上限で渡された1戦は ZA_STORY_AFTER_WIN_PARTNER_LIMIT の60秒）。その間に戦闘の
+    # 表示が続けて見えたら本当の戦闘として戦闘の Step へ戻す（動画85本で表示と表示の間は最長49.5秒）
+    ZA_STORY_AFTER_PARTNER_LIMIT_UNRECORDED = 180.0
+    # 23回目（確認役 22回目の指摘・抜け先）: 表示を見ないまま続けてこの回数だけ戦闘の Step の上限に届いたら、after は地図の
+    # 判定によらず Lv を手持ちとして扱う（地図の判定が偽のまま手持ちが出ていて、十字の下でしまえない時に、上限→after→
+    # 3秒→戦闘の Step を上限なく繰り返さない。表示の出ない戦闘でも、1戦の上限900秒を2回＝30分続く1戦は無い見込み）
+    ZA_STORY_BATTLE_STEP_LIMIT_REPEAT = 2
+    # 24回目（確認役 23回目の指摘・条件147。相談の結果）: 戦闘の Step で「本当の戦闘らしい様子」とみる、Lv＋地図の判定が偽の
+    # 秒（1〜2章の対人戦85本の録画で、戦闘中に地図の判定が真になったコマは0。戦闘が始まれば数秒で届く）
+    # 25回目（確認役 24回目の指摘）: 外れの合計ではなく、続けて ZA_STORY_BATTLE_EVIDENCE_MAP_FALSE_COUNT 回（かつこの秒）偽だった
+    # 時だけ（手持ちを攻撃している間に地図の判定がときどき外れても、外れの合計では届かない。戦闘中は偽が続くので数回で届く）
+    ZA_STORY_BATTLE_EVIDENCE_MAP_FALSE_SECONDS = 5.0
+    ZA_STORY_BATTLE_EVIDENCE_MAP_FALSE_COUNT = 5
+    # 24回目: 戦闘らしい様子の無いまま上限で手持ちとみた1戦を、同じ戦闘で戦闘前へ戻す回数（それを超えたら従来どおり次へ）
+    ZA_STORY_BATTLE_NO_EVIDENCE_RETURNS = 1
+    # 24回目（相談の結果・戻した後の戦闘前の上限）: after が戦闘前へ戻した後（戦闘らしい様子の無い1戦・stray の戦闘の後）、
+    # 戦闘前にいた合計がこの秒になっても戦闘が始まらなければ、「不明」と書いて次の Step へ進む
+    ZA_STORY_BATTLE_RETURN_BEFORE_LIMIT = 600.0
+    # 地図・Lv と同時に当たった選択肢の見本を、本物かもしれないとして十字の下を待つ秒（実機では重ならない。動画101本で0コマ）
+    ZA_STORY_PARTNER_CHOICE_HOLD = 6.0
+    # 確かな勝ちの後に手持ちがしまえないまま、この秒を過ぎたら勝ちのまま次の Step へ進む
+    ZA_STORY_AFTER_WIN_PARTNER_LIMIT = 60.0
+    ZA_STORY_SEND_NEXT_PARTNER_MAX = 12
+    # 12/15 確認役: 上の回数は「場にいない間」ごとに数え直す（次が出て Lv が戻ったら 0）。1戦の合計はこの数まで
+    ZA_STORY_SEND_NEXT_PARTNER_TOTAL_MAX = 36
     # 11/25 F018（暫定）: ユカリの連戦の戦闘も先頭を一番左（1番）にする（ユーザー指定「戦闘が始まったらすぐ一番左
     # ただし先にポケモンは自動で出されるかも」）。戦闘の前に選んだ枠が戦闘の開始で自動で出るので、前もって1番を選んでおく。
     # 82（ジガルデ・地面）は最初の戦闘で選ばれていた6番デンリュウを出し続け、電気の技が効かずに長引いて主人公がやられた（20:45）。
-    ZA_PARTY_LEAD_FIXED = {"6_STORY_YUKARI_15": 0, **{key: 0 for key in ZA_YUKARI_SEND_LEFT_KEYS}}
+    # 12/15 F153: TOWER_72（でっけえホルビー・ノーマル）は6番（ヘラクロス・格闘の技が効く）を先頭にする。主画面は戦闘の始めに
+    # 選ばれていた2番（ヤヤコマ Lv9）を先頭と覚え、次のポケモンを出しても6回続けて負けた（12/15 02:38〜03:24、手持ちは全員 Lv9 前後）。
+    # 副画面は同じ並びの手持ちで6番を先頭にして43秒で勝った（12/14 23:28）
+    ZA_PARTY_LEAD_FIXED = {"6_STORY_YUKARI_15": 0, "2_STORY_TOWER_72": 5,
+                           **{key: 0 for key in ZA_YUKARI_SEND_LEFT_KEYS}}
 
     def _ZA_story_party_selected_slot(self, frame=None):
         """手持ちの欄で選ばれている枠（0〜5）。読めない時（交代の画面など枠が並ばない時）は None。"""
@@ -22330,10 +22917,87 @@ class ZA_story_Base(ImageProcPythonCommand):
                 return None
         return slot
 
+    # 2026-12-14 F153: 戦闘の状態の印（_ZA_story_battle_flow_mark の理由）から、記録する結果を決める。
+    # 勝ち・負けを決めている出口（コイン・暗転・戻しなど）はすべてこの印を通るので、ここで1か所にまとめて記録する。
+    ZA_BATTLE_OUTCOME_WIN_REASONS = frozenset({
+        "coin", "coin_stray", "green_comment_victory", "repeated_white_comment_after_active",
+        "completion_icon", "field_without_defeat", "event_field_without_defeat"})
+    ZA_BATTLE_OUTCOME_UNKNOWN_REASONS = frozenset({
+        "stable_field_without_result", "field_without_positive_result",
+        "field_without_rebattle", "stable_field_without_rebattle",
+        # 24回目（確認役 23回目の指摘・条件143）: 上限の回数が残る1戦の FIELD（最終章の FIELD 30秒・目的地の印の FIELD）
+        "field_without_defeat_after_limit", "event_field_without_defeat_after_limit",
+        # 25回目（確認役 24回目の指摘・条件143）: 上限の回数が残る1戦・様子の無いまま戦闘前へ戻した後の1戦の入口アイコン
+        "completion_icon_after_limit",
+        # 29回目（確認役 28回目の指摘・問題5。相談の結果）: この1戦で戦闘を一度も見ないまま見た入口アイコン・ミッション達成
+        # （ゲームを戻した後に、もう勝った後の建物の前から始めた時など。進む先は同じ）
+        "completion_icon_without_battle",
+        "completion_icon_after_defeat",   # 30回目: 負けた後の入り直しの入口アイコン・ミッション達成
+        # 33回目（模擬で発見）: 負けた後に戦闘が始まらないまま戦闘前が結果を受け入れ（中継の上限・Z_83 の歩かない待ち）、
+        # 戦闘の Step が FIELD だけを見て次へ進めた1戦
+        "accepted_without_battle",
+        # 35回目（確認役 34回目の指摘・条件203）: 結果の候補のまま FIELD だけが60秒続いて受け入れた1戦（案C。上と見分ける名前）
+        "candidate_field_timeout"})
+    # 29回目: 戦闘の Step が書いた不明のうち、after が終わりの絵で勝ちに書き直さないもの（戦闘を一度も見ていない1戦）
+    ZA_BATTLE_OUTCOME_KEEP_UNKNOWN_SOURCES = frozenset({"completion_icon_without_battle",
+                                                        "completion_icon_after_defeat",    # 30回目
+                                                        "accepted_without_battle",         # 33回目
+                                                        "candidate_field_timeout"})        # 35回目
+
+    def _ZA_battle_outcome_for_mark(self, battle_flow_key, phase, reason, previous_phase):
+        """印から (結果, 根拠) を返す。記録しない印は None。"""
+        reason = str(reason)
+        win_reasons = getattr(self, "ZA_BATTLE_OUTCOME_WIN_REASONS", frozenset())
+        unknown_reasons = getattr(self, "ZA_BATTLE_OUTCOME_UNKNOWN_REASONS", frozenset())
+        if phase == "RETRY_ENTRY":
+            if reason in ("partner_out_after_watch_gave_up", "partner_out_after_respawn"):
+                # 12/15 F153（15回目）: 手持ちを出したままのフィールドを戦闘とみた1戦から戻しただけ。負けではない
+                # （16回目: 前の戻しで手持ちがしまえなかった後の1戦も）
+                return None
+            if reason == "story_after_win_back_to_before":
+                # 12/14: 勝った後の物語の黒い会話で、従来どおり戦闘前へ戻す戦闘（W ランク戦）。負けではない
+                return None
+            if previous_phase == "RETRY_ENTRY":
+                # 12/14（確認役の2回目の指摘）: 戦闘を挟まない2回目の戻しは新しい負けではない。W ランク戦の勝ちの後に
+                # 戦闘前（MOVE11）へ戻した時、黒い会話がまだ出ていて MOVE11 の黒い会話＝負けの印が付いても書かない
+                return None
+            return ("defeat", reason)
+        if phase == "RESULT_SEEN":
+            # result_picture（コイン・COMPLETE・W の終了の表示）の名前がそのまま理由になる
+            if reason in win_reasons or reason.startswith("POKEMON_ZA_"):
+                return ("win", reason)
+            # 負けても進む戦闘（rebattle=0）の黒い会話は、戦闘の途中の物語のこともある（ABSOL_MOVE12 のライバル）。
+            # 負けの暗転は戦闘の Step が見て書くので、ここでは候補にとどめる（12/14 確認役の指摘。負けと書くと
+            # 後の勝ちが残らず、MOVE14 の ResetDebug が見送られていた）
+            if reason in unknown_reasons:
+                return ("unknown", reason)
+            if reason == "result_comment_after_active":
+                spec_of = getattr(self, "_ZA_story_pokemon_battle_defeat_black_spec", None)
+                spec = spec_of(battle_flow_key) if callable(spec_of) else None
+                if spec is not None and spec.get("win") == "white_comment":
+                    # 12/5 F122: 敗戦時黒画面ありのポケモン戦は、味方の白い会話が勝ちの印
+                    return ("win", reason)
+            # 戦闘を見た後の白・緑の会話は、戦闘の途中の会話のこともある（ユカリの連戦）。勝ちの候補にとどめ、
+            # 戦闘後の処理（after）が FIELD・コイン・暗転で確かめて勝ち／負けを書く
+            return ("candidate", reason)
+        if phase == "RESULT_CANDIDATE":
+            return ("candidate", reason)
+        if (phase == "WAIT_ENTRY" and reason in unknown_reasons
+                and previous_phase in ("ACTIVE_SEEN", "RESULT_SEEN", "RESULT_CANDIDATE")):
+            # 勝ちも負けも見ないまま FIELD に戻り、戦闘前からやり直す
+            return ("unknown", reason)
+        return None
+
     def _ZA_story_battle_flow_mark(self, battle_flow_key, phase, reason):
+        # 12/15 F153（14回目）: 戦闘前へ戻すたびに時計を使うので、関数だけを取り出して動かす時（テスト・模擬）も同じに動くよう
+        # ここで読み込む（本番は先頭でも読み込み済み。途中に置くと前の time の使い所が未定義になるので関数の先頭に置く）
+        import time
         state = self._ZA_story_battle_flow_state(battle_flow_key)
+        previous_phase = state["phase"]
+        defeat_noted = False
         if phase in ("WAIT_ENTRY", "RETRY_ENTRY") and state.pop(
                 "defeat_seen", False):
+            defeat_noted = True
             # 敗戦後の再戦待ちへ戻ったら、次の戦闘の判定に持ち越さない。
             note = getattr(self, "ZA_battle_outcome_note", None)
             if callable(note):
@@ -22345,6 +23009,15 @@ class ZA_story_Base(ImageProcPythonCommand):
             if not isinstance(defeated, set):
                 defeated = self._za_party_lead_defeated = set()
             defeated.add(str(battle_flow_key))
+            # 15回目（確認役 14回目の指摘）: 負けた後の入り直し（RETRY_ENTRY・WAIT_ENTRY のどちらでも）。次の戦闘の始まりまで残す
+            state["entry_after_defeat"] = True
+            # 30回目（確認役 29回目の指摘・問題4）: 負けた後の入口アイコンの計時・話しかけの回数は、負けるたびに始め直す
+            for name in ("defeat_marker_since", "defeat_marker_talks", "defeat_marker_accepted",
+                         "icon_hits", "icon_no_walk"):   # 32回目
+                state.pop(name, None)
+            # 31回目（確認役 30回目の指摘・問題1。相談の結果）: 負けた時刻（入口アイコンが映らないまま長く戦闘が始まらない時の記録に使う）
+            state["defeat_at"] = time.monotonic()
+            state.pop("defeat_long_noted", None)
         if phase == "ACTIVE_SEEN" and state["phase"] != phase:
             # 戦闘が始まった時の先頭を覚える（会話からそのまま始まる戦闘は、戦闘の前にフィールドが出ない）
             recorder = getattr(self, "_ZA_story_party_record_lead", None)
@@ -22353,11 +23026,129 @@ class ZA_story_Base(ImageProcPythonCommand):
                     recorder(battle_flow_key)
                 except Exception as error:   # 読めなくても戦闘は続ける
                     print("[PARTY_LEAD] record failed: {}".format(error))
+            # 2026-12-14 F153: 戦闘の表示へ切り替わったら新しい1戦（同じ結果でも次の1戦の分は書く）
+            next_attempt = getattr(self, "ZA_battle_outcome_next_attempt", None)
+            if callable(next_attempt):
+                next_attempt(battle_flow_key)
+            # 31回目（確認役 30回目の指摘・問題1）: この1戦の始まりに主画面のわざと負けが済んでいたか（済んでおらず、負けた後に済んで
+            # いれば、その負けがわざと負け。_ZA_story_battle_defeat_was_intentional が見る）
+            state["debug_done_at_start"] = str(battle_flow_key) in (
+                getattr(self, "_za_battle_debug_completed", None) or ())
+            # 戦闘が続いていた（after の FIELD の確かめは済んだ）。次に after で FIELD を見た時もう一度確かめる
+            state.pop("after_field_check", None)
+        if phase == "ACTIVE_SEEN":
+            # 29回目（確認役 28回目の指摘・問題5）: この1戦（状態を作り直すまで）で戦闘の始まりを見た印。戦闘を一度も見ないまま
+            # 入口アイコン・ミッション達成を見た1戦を勝ちと書かない（戦闘の Step）
+            state["battle_started_seen"] = True
+            # 12/15 F153（11回目）: 戦闘が始まったら、戦闘前の「手持ちが出たままか」の見張り（下の RETRY_ENTRY）は終わり
+            # （13回目: 地図と同時の選択肢の A の回数・合計の時計も消す。14回目: 選択肢を待つ時計・見張りを打ち切った回数・
+            # 勝った後の手持ちの時計も消す）
+            for name in ("partner_check_after_defeat", "partner_check_lv_since", "partner_check_lv_last",
+                         "partner_check_down_at", "partner_check_select_a", "partner_check_misread_noted",
+                         "partner_check_choice_since", "partner_check_choice_last", "partner_check_timeouts",
+                         "defeat_partner_total_since", "defeat_partner_select_a", "defeat_partner_misread_noted",
+                         "defeat_partner_choice_since", "defeat_partner_choice_last",
+                         "after_win_partner_since", "after_win_partner_last", "after_win_partner_down_at",
+                         "after_win_partner_total_since", "after_win_choice_since", "after_win_choice_last",
+                         # 15回目: その場で始めた見張り・負けた後の入り直し・印の無い勝ちの後に手持ちがしまえなかった記録
+                         "partner_check_on_demand", "partner_check_seen_at", "entry_after_defeat",
+                         "defeat_marker_since", "defeat_marker_talks", "defeat_marker_accepted",   # 30回目
+                         "defeat_at", "defeat_long_noted",   # 31回目
+                         "icon_hits", "icon_no_walk",   # 32回目
+                         "after_weak_partner_limit_noted",
+                         # 17回目: after が手持ちの扱いに入った時刻（18回目: しまえたかを確かめる FIELD の時計も）
+                         "after_partner_seen_at", "after_partner_gone_since", "after_partner_gone_last",
+                         # 21回目: 戦闘の Step の上限で after へ渡した印（本当の戦闘へ戻ったら消す）
+                         "after_partner_forced",
+                         # 22回目: 録画に無い戦闘で勝ちの候補の後に手持ちを扱った印（しまえても勝ちと書かない）
+                         "after_partner_unknown"):
+                state.pop(name, None)
+            # 24回目（相談の結果）: 戦闘が始まった（続いている）。after が戦闘前へ戻した後の戦闘前の上限は終わり
+            # 32回目（確認役 31回目の指摘・問題4。相談の結果）: 戻しの記録に4択があれば、この1戦の戦闘の Step が最初の A の前に見るよう
+            # 移す（記録は戦闘の始まりで消えるので。状態の作り直しで消える。結果を見た後は使わない）
+            watches = getattr(self, "_za_story_battle_return_watch", None)
+            watch = watches.get(str(battle_flow_key)) if isinstance(watches, dict) else None
+            if isinstance(watch, dict) and watch.get("end_pictures") and watch.get("next"):
+                state["back_end_guard"] = {"pictures": tuple(watch["end_pictures"]), "next": watch["next"]}
+            watch_stop = getattr(self, "_ZA_story_battle_return_watch_stop", None)
+            if callable(watch_stop):
+                watch_stop(battle_flow_key)
+        if phase in ("ACTIVE_SEEN", "RESULT_SEEN", "RESULT_CANDIDATE"):
+            # 32回目（確認役 31回目の指摘・問題1）: 戦闘が始まった・結果を受け入れた。負けた後の中継の回数は終わり
+            relays = getattr(self, "_za_story_battle_defeat_relays", None)
+            if isinstance(relays, dict):
+                relays.pop(str(battle_flow_key), None)
+        if phase in ("RESULT_SEEN", "RESULT_CANDIDATE", "WAIT_ENTRY", "RETRY_ENTRY"):
+            # 33回目（確認役 32回目の指摘・問題3。相談の結果）: 戦闘の Step の記録の4択の見張りは、勝った（結果を見た）・負けた・
+            # 戦闘前へ戻した時に消す（戻した直後の1戦だけに使う。再戦の1戦へ持ち越さない）
+            had_guard = "back_end_guard" in state   # 36回目
+            for name in ("back_end_guard", "back_end_guard_since", "back_end_guard_noted",
+                         "back_end_nodisplay_since",   # 35回目
+                         "back_end_display_at", "back_end_display_noted", "back_end_select_noted"):   # 36回目
+                state.pop(name, None)
+            if had_guard:
+                # 36回目（確認役 35回目の指摘・問題7・条件211）: 見張りのあった1戦が終わった。記録の4択の2つの数（Lv と同時の回数・
+                # 1回だけの回数）も消す（次の戦闘前・次の1戦の見張りへ持ち越さない）
+                for counts_name in ("_za_story_end_picture_with_level", "_za_story_end_picture_once"):
+                    counts = getattr(self, counts_name, None)
+                    if isinstance(counts, dict):
+                        counts.pop(str(battle_flow_key), None)
+        if phase in ("ACTIVE_SEEN", "WAIT_ENTRY", "RETRY_ENTRY") and state["phase"] != phase:
+            # 12/15 F153: after の上限の時計（画面の決まりがある戦闘で持ち越す分）は、戦闘の表示・戦闘前へ戻ったら消す
+            state.pop("after_deadline", None)
+        if phase in ("WAIT_ENTRY", "RETRY_ENTRY"):
+            # 12/15 F153 確認役: 負けの後の選択肢（その場の再戦の印）と、手持ちが出たままのフィールドの時計は持ち越さない
+            for name in ("rematch_choice_after_defeat", "defeat_partner_field_since", "defeat_partner_field_last",
+                         "defeat_partner_down_at", "battle_after_defeat_noted", "defeat_partner_total_since",
+                         "defeat_partner_select_a", "defeat_partner_misread_noted",
+                         "defeat_partner_choice_since", "defeat_partner_choice_last",
+                         # 22回目（確認役 21回目の指摘）: 戦闘の Step の上限の時計と、上限で after へ渡した印・不明の印も
+                         # 戦闘前へ持ち越さない
+                         "battle_partner_field_since", "battle_partner_field_last",
+                         "battle_no_display_since", "battle_no_display_last",
+                         "after_partner_forced", "after_partner_unknown",
+                         # 23回目: 表示を見ないまま続けて上限に届いた回数と、時計を作った1戦の番号
+                         "battle_step_limit_count", "battle_limit_attempt",
+                         # 24回目: 戦闘の表示の直近3回の見え方と、地図の判定が偽の時計の続き
+                         "battle_display_history", "battle_map_false_last",
+                         # 25回目: 地図の判定が偽の続き（始まりの時刻と回数）
+                         "battle_map_false_since", "battle_map_false_count"):
+                state.pop(name, None)
+        # 16回目（確認役 15回目の指摘）: 負けを書いて WAIT_ENTRY へ戻した時も同じに見張る（TOWER_81 など会話の要らない
+        # 戦闘前は、その場の見張りを始めないので、この時計が無いと手持ちが出たままの Lv を新しい1戦にしていた）
+        if ((phase == "RETRY_ENTRY" and str(reason) != "story_after_win_back_to_before")
+                or (phase == "WAIT_ENTRY" and defeat_noted)):
+            # 12/15 F153（11回目。確認役 10回目の指摘）: 負けて戦闘前へ戻した。戻した直後は手持ちが出たままのことがあり、
+            # 戦闘前がその Lv を新しい戦闘の始まりにすると、戦闘の Step がフィールドで攻撃し、同じ負けを2回書く・
+            # 勝った相手に話しかけ直す。戦闘前は _ZA_story_battle_before_partner_out で見分ける
+            # （14回目。確認役 13回目の指摘: 表示の出ない戦闘も。見分けは左上の地図の判定で、戦闘の表示の有無によらない）
+            state["partner_check_after_defeat"] = time.monotonic()
+            # （15回目: 見張りの回数と「その場で始めた見張り」の印も持ち越さない。時計は Lv を最初に見た時から数え直す）
+            for name in ("partner_check_lv_since", "partner_check_lv_last", "partner_check_down_at",
+                         "partner_check_select_a", "partner_check_misread_noted",
+                         "partner_check_choice_since", "partner_check_choice_last",
+                         "partner_check_timeouts", "partner_check_on_demand", "partner_check_seen_at"):
+                state.pop(name, None)
+        if phase != "RESULT_CANDIDATE":
+            # 33回目（模擬で発見）: 戦闘前が結果を受け入れた印は、結果の候補の間だけ使う
+            state.pop("accepted_without_battle", None)
+            state.pop("candidate_field_since", None)   # 34回目: 結果の候補のまま FIELD だけの計時も
+            state.pop("candidate_field_last", None)
         if state["phase"] != phase:
             print(
                 "[BATTLE_FLOW] {}: {} -> {} ({})".format(
                     battle_flow_key, state["phase"], phase, reason))
             state["phase"] = phase
+        # 2026-12-14 F153: 勝ち・負け・候補・不明をこの印で1か所に記録する（負けを上で書いた時は重ねない）
+        outcome_of = getattr(self, "_ZA_battle_outcome_for_mark", None)
+        note = getattr(self, "ZA_battle_outcome_note", None)
+        if callable(outcome_of) and callable(note) and not defeat_noted:
+            try:
+                outcome = outcome_of(battle_flow_key, phase, reason, previous_phase)
+                if outcome:
+                    note(None, outcome[0], outcome[1], key=battle_flow_key)
+            except Exception as error:   # 記録の失敗で戦闘を止めない
+                print("[BATTLE_OUTCOME] note failed: {}".format(error))
         return state
 
     def _ZA_story_battle_flow_reset(self, battle_flow_key, reason):
@@ -22366,6 +23157,10 @@ class ZA_story_Base(ImageProcPythonCommand):
             print("[BATTLE_FLOW] {}: reset ({})".format(
                 battle_flow_key, reason))
             del flows[battle_flow_key]
+        # 2026-12-14 F153: 状態を消した後に同じ戦闘へ入るのは新しい1戦
+        next_attempt = getattr(self, "ZA_battle_outcome_next_attempt", None)
+        if callable(next_attempt):
+            next_attempt(battle_flow_key)
         marker_missing_counts = getattr(
             self, "_za_story_event_marker_missing_counts", None)
         if isinstance(marker_missing_counts, dict):
@@ -22409,6 +23204,121 @@ class ZA_story_Base(ImageProcPythonCommand):
                         and self.image_check("POKEMON_ZA_TEXT_BLACK_COMMENT"))
         return True
 
+    # 12/5 F122（ユーザー指定「これは対人以外のポケモン戦に利用できれば反映したい」
+    # 「黒画面が一致しなければ敗戦時黒画面ありのポケモン戦としてまとめたい」）:
+    # 敗戦時黒画面ありのポケモン戦（味方と組んで暴走ポケモンなどと戦う、対人でない戦闘）。
+    # 負けると 赤→黒→紺の枠「勝負の直前から再挑戦しますか？」（選択肢つき）→戦闘前で FIELD。
+    # - 負けにするのは、黒い画面と紺の枠（または黒い画面の選択肢）を見た時だけ。
+    # - 負けの印を見ないまま FIELD に戻っても戦闘前へ戻さない。味方の白い会話を待ち、出たら勝ち。
+    # - win="field"（34・勝っても会話が出ない）は、負けの印が無いまま FIELD が続いたら勝ち。
+    # - EVENT マーカーで「負けて戻された」とする判定（BATTLE_RESPAWN）は、負けの印を見た後だけ。
+    # - 白い会話の戦闘で、負けの印も会話も無いまま FIELD が長く続いた時だけ、印の見落としとして
+    #   戦闘前へ戻す（止まり続けない用心）。
+    # クリア回（Switch_No3.zip）で確かめた範囲: 24 は負けで黒＋紺の枠。17 は負け1回（動画は未確認）。
+    # 12・30・34・42 はクリア回に負けが無い。42 は勝った後 FIELD が約8秒（Lv. が出たまま）続いてから会話。
+    ZA_STORY_POKEMON_BATTLES_DEFEAT_BLACK = {
+        "8_STORY_STORY_LAST_12": {"win": "white_comment"},
+        "8_STORY_STORY_LAST_17": {"win": "white_comment"},
+        "8_STORY_STORY_LAST_24": {"win": "white_comment"},
+        "8_STORY_STORY_LAST_30": {"win": "white_comment"},
+        # 34 の勝ちは LAST_35→36 へ進めず、LAST_32_0（ゲームのリセット＋左上の地図）へ送る。
+        # クリア回も 34 の後は 32_0 のリセットと地図の判定（MAP2）で LAST_38 へ進んでおり、35→36 は一度も通っていない。
+        # 勝ちと取り違えていても、リセット後の地図が合わなければ LAST_32 から戦闘をやり直すので先へ進みすぎない。
+        "8_STORY_STORY_LAST_34": {"win": "field", "win_state": "8_STORY_STORY_LAST_32_0"},
+        "8_STORY_STORY_LAST_42": {"win": "white_comment"},
+    }
+    # win="field" の戦闘で、負けの印が無いまま FIELD がこの秒数続いたら勝ち
+    ZA_STORY_POKEMON_BATTLE_FIELD_WIN_SECONDS = 30.0
+    # 白い会話の戦闘で、負けの印も会話も無いまま FIELD がこの秒数続いたら戦闘前へ戻す
+    ZA_STORY_POKEMON_BATTLE_FIELD_RETRY_SECONDS = 120.0
+
+    def _ZA_story_pokemon_battle_defeat_black_spec(self, battle_flow_key):
+        """敗戦時黒画面ありのポケモン戦なら設定（dict）、それ以外は None。"""
+        table = getattr(self, "ZA_STORY_POKEMON_BATTLES_DEFEAT_BLACK", None) or {}
+        return table.get(str(battle_flow_key or ""))
+
+    def _ZA_story_pokemon_battle_defeat_screen_visible(self, confirm_seconds=0.6):
+        """敗戦時黒画面ありのポケモン戦の負けの印。文字は見ない。
+
+        黒い画面（左上 912x536 がほぼ黒）に、紺の会話枠（▼）か選択肢が出ている。
+        選択肢（x920 から右）と会話枠（y555 から下）は黒さを測る範囲の外にある。
+        勝った時の暗転（24 は約5秒の黒・紺の枠なし）は会話枠も選択肢も無いので当たらない。
+        """
+        if getattr(self, "_za_mega_last_battle_mode", False):
+            return False
+        import numpy as np
+
+        def visible():
+            frame = self._read_camera_frame()
+            if frame is None or getattr(frame, "ndim", 0) != 3:
+                return False
+            height, width = frame.shape[:2]
+            region = frame[:max(1, int(height * 536 / 720)),
+                           :max(1, int(width * 912 / 1280))]
+            ratio = float(np.mean(np.max(region, axis=2) <= 24))
+            if ratio < float(self.ZA_STORY_DEFEAT_SCREEN_BLACK_RATIO):
+                return False
+            return bool(self.image_check("POKEMON_ZA_TEXT_BLACK_COMMENT")
+                        or any(self.image_check(picture) for picture in (
+                            "POKEMON_ZA_1_SELECT", "POKEMON_ZA_2_SELECT",
+                            "POKEMON_ZA_3_SELECT", "POKEMON_ZA_4_SELECT")))
+
+        if not visible():
+            return False
+        if confirm_seconds > 0:
+            # 暗転の途中の1枚で決めない。少し待っても同じなら確定。
+            self.wait(float(confirm_seconds))
+            return visible()
+        return True
+
+    # 2026-12-14 F153: 種類ごとの勝ち負けの判定（共通関数）。どれも文字は見ない。戦闘を見た後に限って使う
+    # （黒い画面はオープニングの語りなど戦闘の外にもある）。返り値は (結果, 根拠)。結果は "win" / "defeat" / None。
+    # - 対人（trainer）: 負け＝黒い暗転＋紺の会話枠。勝ち＝賞金のコイン（負けの暗転を見た後のコインは勝ちにしない）。
+    # - 対ポケモン（pokemon）: 負け＝黒い画面に紺の枠か選択肢（再挑戦しますか）。勝ちの絵は無い（会話・FIELD で判断）。
+    # - 最終章（final）: 負けは対ポケモンと同じ見方（紺の枠も選択肢も含む）。勝ちの絵は無い（F122 の表の win で判断）。
+    def ZA_battle_judge_trainer(self, state=None, confirm_seconds=0.3):
+        state = state if isinstance(state, dict) else {}
+        if (self.image_check("POKEMON_ZA_TEXT_BLACK_COMMENT")
+                and self._ZA_story_defeat_screen_visible(confirm_seconds=confirm_seconds)):
+            return ("defeat", "defeat_screen")
+        # 種類の表に無いポケモン戦（相手が分からない戦闘）でも負けを取りこぼさない:
+        # 黒い画面に選択肢（再挑戦しますか）も負け。選択肢は黒さを測る範囲の外なので、普通の会話の選択肢には当たらない
+        if (any(self.image_check(picture) for picture in (
+                "POKEMON_ZA_1_SELECT", "POKEMON_ZA_2_SELECT",
+                "POKEMON_ZA_3_SELECT", "POKEMON_ZA_4_SELECT"))
+                and self._ZA_story_pokemon_battle_defeat_screen_visible(
+                    confirm_seconds=confirm_seconds)):
+            return ("defeat", "defeat_screen_select")
+        if not state.get("defeat_seen") and self.image_check("POKEMON_ZA_COIN_ICON"):
+            return ("win", "coin")
+        return (None, "")
+
+    def ZA_battle_judge_pokemon(self, state=None, confirm_seconds=0.3):
+        if ((self.image_check("POKEMON_ZA_TEXT_BLACK_COMMENT")
+             or any(self.image_check(picture) for picture in (
+                 "POKEMON_ZA_1_SELECT", "POKEMON_ZA_2_SELECT",
+                 "POKEMON_ZA_3_SELECT", "POKEMON_ZA_4_SELECT")))
+                and self._ZA_story_pokemon_battle_defeat_screen_visible(
+                    confirm_seconds=confirm_seconds)):
+            return ("defeat", "defeat_screen_pokemon")
+        return (None, "")
+
+    def ZA_battle_judge_final(self, state=None, confirm_seconds=0.3):
+        verdict, source = self.ZA_battle_judge_pokemon(state, confirm_seconds=confirm_seconds)
+        if verdict:
+            return (verdict, source.replace("_pokemon", "_final"))
+        return (None, "")
+
+    def ZA_battle_judge(self, battle_flow_key, state=None, confirm_seconds=0.3):
+        """戦闘の種類に合わせて勝ち負けを判定する。"""
+        kind = self.ZA_battle_kind(battle_flow_key)
+        judge = {
+            "trainer": self.ZA_battle_judge_trainer,
+            "pokemon": self.ZA_battle_judge_pokemon,
+            "final": self.ZA_battle_judge_final,
+        }.get(kind, self.ZA_battle_judge_trainer)
+        return judge(state, confirm_seconds=confirm_seconds)
+
     def _ZA_story_battle_defeat_latched(
             self, battle_flow_key, state, rebattle=1):
         """戦闘中に敗戦の暗転を見たら覚える。見た後の「勝ちらしい表示」を勝ちにしない。"""
@@ -22444,6 +23354,12 @@ class ZA_story_Base(ImageProcPythonCommand):
             self, "ZA_STORY_GURI_SELECT_DEFEAT_TARGET",
             "7_STORY_GURI_108")
         self._ZA_story_guri_select_defeat_reset(reason)
+        # 2026-12-14 F153: GURI_115 の専用の負けも記録する。黒い会話90秒は負けが確定、
+        # 2〜4択の累計は誤一致もあるので候補（確かめた時に下の WAIT_GURI_OUTCOME で負けを書く）
+        _note = getattr(self, "ZA_battle_outcome_note", None)
+        if callable(_note):
+            _note(None, "defeat" if reason == "black_comment_90s" else "candidate",
+                  "guri_{}".format(reason), key="7_STORY_GURI_115")
         self._ZA_story_battle_flow_reset(
             "7_STORY_GURI_115", "guri_defeat_recovery_{}".format(reason))
 
@@ -22536,6 +23452,744 @@ class ZA_story_Base(ImageProcPythonCommand):
         return self._ZA_story_guri_defeat_recovery_reserve(
             current_state, "select_total_{}".format(limit))
 
+    def _ZA_story_partner_watch_excluded(self, battle_flow_key):
+        """12/15 F153（15回目。確認役 14回目の指摘）: 手持ちの見張り（戦闘前・after の確かな印の無い勝ちの後）をしない戦闘か。
+
+        逃げるの印も相手のボールの列も出ない戦闘（種類の表で pokemon・final、アブソル）と、戦闘中に左下の手持ちの欄を
+        見て次を出す戦闘（ユカリの連戦・次を出す戦闘）は、戦闘の始まりの Lv を手持ちと取り違えるおそれがあるので見張らない。
+        12/15 の動画で確かめた戦闘（ZA_STORY_PARTNER_WATCH_VERIFIED_KEYS）は見張る。
+        """
+        key = str(battle_flow_key or "")
+        if key in getattr(self, "ZA_STORY_PARTNER_WATCH_VERIFIED_KEYS", ()):
+            return False
+        # 21回目（確認役 20回目の指摘）: 20回目の章での絞り込みはやめた（3〜7章の対人戦・LAST_6 で手持ちを誰も見なくなり、
+        # 戦闘の Step がフィールドを攻撃し続ける・偽の負けを書く道ができた）。録画に無い戦闘は、手持ちとみる条件を厳しくする
+        # （_ZA_story_partner_down_after・after の戦闘の表示の確かめ）
+        if (key in getattr(self, "ZA_STORY_PARTNER_WATCH_EXCLUDED_KEYS", ())
+                or key in getattr(self, "ZA_YUKARI_SEND_LEFT_KEYS", ())
+                or key in getattr(self, "ZA_STORY_SEND_NEXT_PARTNER_KEYS", ())):
+            return True
+        kind_of = getattr(self, "ZA_battle_kind", None)
+        kind = kind_of(key) if callable(kind_of) else "trainer"
+        return kind in ("pokemon", "final")
+
+    def _ZA_story_partner_watch_recorded(self, battle_flow_key):
+        """12/15 F153（21回目）: 勝ち負けの動画で、戦闘中に地図の判定が真の Lv が無いことを確かめた戦闘か。"""
+        return str(battle_flow_key or "") in getattr(self, "ZA_STORY_PARTNER_WATCH_RECORDED_KEYS", ())
+
+    def _ZA_story_partner_down_after(self, battle_flow_key, strong=False):
+        """12/15 F153（21回目。確認役 20回目の指摘・相談の結果）: Lv＋地図の判定が真（戦闘の表示なし）が何秒続いたら手持ちとみて
+        十字の下を押すか。確かな勝ちの後（strong）と録画で確かめた戦闘は2秒。録画に無い戦闘は
+        ZA_STORY_PARTNER_UNRECORDED_STEADY_SECONDS 秒（10秒。戦闘の始まり・戦闘中の Lv を手持ちと取り違えない。動画85本で
+        戦闘中に Lv があり表示の無い状態が続いたのは最長4.5秒）。表示が見えたら、呼び出し元が本当の戦闘として扱う。"""
+        recorded_of = getattr(self, "_ZA_story_partner_watch_recorded", None)
+        if strong or not callable(recorded_of) or recorded_of(battle_flow_key):
+            return 2.0
+        return float(getattr(self, "ZA_STORY_PARTNER_UNRECORDED_STEADY_SECONDS", 10.0))
+
+    def _ZA_story_battle_display_steady(self, looks=3, need=2, interval=0.3):
+        """12/15 F153（22回目。確認役 21回目の指摘・問題C）: 戦闘の表示（逃げるの印か相手のボールの列）を1コマで決めない。最初の
+        1回で見えた時だけ、interval 秒おきに looks 回まで見て need 回以上見えたら真（最初の1回で見えなければすぐ偽。1コマの
+        取り違えで、勝った後の手持ちを本当の戦闘とみて戦闘の Step へ戻さない）。"""
+        def visible():
+            return bool(self.image_check("POKEMON_ZA_ESCAPE")
+                        or self.image_check("POKEMON_ZA_BATTLE_BALL_CHECK"))
+        if not visible():
+            return False
+        hits = 1
+        for _look in range(max(0, int(looks) - 1)):
+            if hits >= int(need):
+                return True
+            self.wait(float(interval))
+            if visible():
+                hits += 1
+        return hits >= int(need)
+
+    def _ZA_story_battle_display_absent(self, looks=None, interval=0.3):
+        """34回目（確認役 33回目の指摘・問題2。相談の結果「案2A」）: 戦闘中の表示（逃げるの印か相手のボールの列）が、interval 秒おきに
+        looks 回（ZA_STORY_BATTLE_END_PICTURE_DISPLAY_LOOKS、3回）続けて見えない時だけ真（1コマで決めない）。"""
+        count = int(looks if looks is not None else (getattr(self, "ZA_STORY_BATTLE_END_PICTURE_DISPLAY_LOOKS", 3) or 3))
+        for look in range(max(1, count)):
+            if look:
+                self.wait(float(interval))
+            if self.image_check("POKEMON_ZA_ESCAPE") or self.image_check("POKEMON_ZA_BATTLE_BALL_CHECK"):
+                return False
+        return True
+
+    def _ZA_story_battle_step_partner_field_limit(self, battle_flow_key, state, hard_field_visible, after_ret):
+        """12/15 F153（21回目。確認役 20回目の指摘・条件132。相談の結果「上限は全戦闘に」）: 戦闘の Step が Lv を見て攻撃する前に
+        呼ぶ。Lv＋地図の判定が真＋戦闘の表示（逃げるの印か相手のボールの列）なしが続けて決めた秒（対人戦と、この1戦で表示を見た
+        戦闘は ZA_STORY_BATTLE_STEP_PARTNER_FIELD_LIMIT＝180秒、表示の出ない戦闘は 600秒）続いたら、フィールドの手持ちを攻撃して
+        いるとみる（rebattle=0 の戦闘・見張らない戦闘・勝ちの候補の後に戦闘の Step へ戻った1戦も上限なく攻撃し続けない）。
+        勝ち負けは書かず「不明」と書き、十字の下でしまって after へ渡す（after_partner_forced: after は手持ちとして扱い、しまえ
+        ても「不明」のまま次へ・しまえなければ60秒で「不明」のまま次へ。表示が続けて見えたら本当の戦闘として戦闘の Step へ
+        戻す）。表示を見たら数え直す。after へ渡す時は after_ret、それ以外は None。
+
+        22回目（確認役 21回目の指摘）:
+        - 地図の判定によらず、Lv があり表示の無い状態が続いた時も上限を置く（地図の判定が外れたまま手持ちが出ている時）。
+          この1戦で表示を見た戦闘は ZA_STORY_BATTLE_STEP_NO_DISPLAY_LIMIT（180秒）、見ていない1戦は
+          ZA_STORY_BATTLE_STEP_NO_DISPLAY_LIMIT_UNSEEN（900秒）。地図の判定の偽は、地図の判定が真の時計だけを数え直す。
+        - 呼ぶ間が攻撃の長さであいても数え直さないよう、間の許しを5秒から30秒にした。
+        - after へ渡す時に after_partner_seen_at を付ける（after が「しまえた（FIELD）」とするのを1.5秒続いた時だけにする）。
+        """
+        names = ("battle_partner_field_since", "battle_partner_field_last",
+                 "battle_no_display_since", "battle_no_display_last")
+        # 23回目（確認役 22回目の指摘・新しい道）: 時計は1戦ごと（勝ち負けの記録の1戦の番号）に数え直す。その場の再戦・after
+        # から戦闘の Step へ戻った1戦で、前の1戦の分を足さない（表示の出ない戦闘の再戦を続けると、間が30秒以内なら前の戦いの
+        # 分も足され、戦いの途中で上限に届いて十字の下を押していた）
+        attempt = (getattr(self, "_za_battle_outcome_attempts", None) or {}).get(str(battle_flow_key), 0)
+        if state.get("battle_limit_attempt") != attempt:
+            for name in names:
+                state.pop(name, None)
+            # 24回目: 戦闘の表示の直近3回の見え方と、地図の判定が偽の時計の続きも1戦ごと
+            state.pop("battle_display_history", None)
+            for name in ("battle_map_false_last", "battle_map_false_since", "battle_map_false_count"):
+                state.pop(name, None)
+            state["battle_limit_attempt"] = attempt
+        # 24回目（確認役 23回目の指摘）: 戦闘の表示は1コマで決めない（after と同じく3回中2回。ここは呼ばれるたびに1回見て、
+        # 直近3回のうち2回以上見えた時だけ「表示を見た」とする。待ちは足さない）。1コマだけの時は、時計も回数も消さず、
+        # この回は上限も見ない
+        hit = bool(self.image_check("POKEMON_ZA_ESCAPE") or self.image_check("POKEMON_ZA_BATTLE_BALL_CHECK"))
+        history = [bool(value) for value in (state.get("battle_display_history") or [])][-2:] + [hit]
+        state["battle_display_history"] = history
+        now = time.monotonic()
+        if hit:
+            # 36回目（確認役 35回目の指摘・問題5・条件210）: 戦闘中の表示を最後に見た時刻（記録の4択の見張りが、Lv の外れた回の4択を
+            # 4択とみないために使う。1コマでも付ける）
+            state["back_end_display_at"] = now
+        gap = 30.0
+        if hit and sum(1 for value in history if value) >= 2:
+            for name in names:
+                state.pop(name, None)
+            # 23回目: 本当の戦闘の表示を見たら、表示を見ないまま続けて上限に届いた回数も数え直す
+            state.pop("battle_step_limit_count", None)
+            evidence = getattr(self, "_ZA_story_battle_evidence_seen", None)
+            if callable(evidence):
+                evidence(battle_flow_key, state, "battle display")
+            return None
+        if hit:
+            return None
+        # 24回目（確認役 23回目の指摘・条件147。相談の結果）: Lv＋地図の判定が偽（戦闘中の画面。見張る戦闘は戦闘中に地図の判定が
+        # 真にならない）を、本当の戦闘らしい様子とみる。
+        # 25回目（確認役 24回目の指摘）: 外れの合計ではなく、続けて ZA_STORY_BATTLE_EVIDENCE_MAP_FALSE_COUNT 回（5回）かつ
+        # ZA_STORY_BATTLE_EVIDENCE_MAP_FALSE_SECONDS 秒（5秒）偽だった時だけ（ここは攻撃1回ごとに呼ばれるので、手持ちを攻撃して
+        # いる間に地図の判定がときどき外れても、2〜3回の外れで「戦闘があった」としない）。地図の判定が真になったら数え直す
+        if not hard_field_visible:
+            last = state.get("battle_map_false_last")
+            if last is None or now - float(last) > gap:
+                state["battle_map_false_since"] = now
+                state["battle_map_false_count"] = 1
+            else:
+                state["battle_map_false_count"] = int(state.get("battle_map_false_count") or 0) + 1
+            state["battle_map_false_last"] = now
+            false_count = int(state.get("battle_map_false_count") or 0)
+            false_seconds = now - float(state.get("battle_map_false_since") or now)
+            if (false_count >= int(getattr(self, "ZA_STORY_BATTLE_EVIDENCE_MAP_FALSE_COUNT", 5))
+                    and false_seconds >= float(getattr(self, "ZA_STORY_BATTLE_EVIDENCE_MAP_FALSE_SECONDS", 5.0))):
+                evidence = getattr(self, "_ZA_story_battle_evidence_seen", None)
+                if callable(evidence):
+                    evidence(battle_flow_key, state, "level without the map {} times {:.0f}s".format(
+                        false_count, false_seconds))
+        else:
+            for name in ("battle_map_false_last", "battle_map_false_since", "battle_map_false_count"):
+                state.pop(name, None)
+        kind_of = getattr(self, "ZA_battle_kind", None)
+        kind = kind_of(battle_flow_key) if callable(kind_of) else "trainer"
+        display_seen = bool(state.get("battle_display_seen"))
+        reason = None
+        elapsed = 0.0
+        # 地図の判定によらない時計: Lv があり戦闘の表示が無い
+        since = state.get("battle_no_display_since")
+        last = state.get("battle_no_display_last")
+        if since is None or last is None or now - float(last) > gap:
+            since = state["battle_no_display_since"] = now
+        state["battle_no_display_last"] = now
+        limit = float(getattr(self, "ZA_STORY_BATTLE_STEP_NO_DISPLAY_LIMIT", 180.0) if display_seen
+                      else getattr(self, "ZA_STORY_BATTLE_STEP_NO_DISPLAY_LIMIT_UNSEEN", 900.0))
+        if now - float(since) >= limit:
+            reason, elapsed = "level and no battle display", now - float(since)
+        # 地図の判定が真の時計: フィールドの手持ち
+        if hard_field_visible:
+            since = state.get("battle_partner_field_since")
+            last = state.get("battle_partner_field_last")
+            if since is None or last is None or now - float(last) > gap:
+                since = state["battle_partner_field_since"] = now
+            state["battle_partner_field_last"] = now
+            if kind == "trainer" or display_seen:
+                limit = float(getattr(self, "ZA_STORY_BATTLE_STEP_PARTNER_FIELD_LIMIT", 180.0))
+            else:
+                limit = float(getattr(self, "ZA_STORY_BATTLE_STEP_PARTNER_FIELD_LIMIT_NO_DISPLAY", 600.0))
+            if now - float(since) >= limit:
+                reason, elapsed = "level with the map and no battle display", now - float(since)
+        else:
+            for name in ("battle_partner_field_since", "battle_partner_field_last"):
+                state.pop(name, None)
+        if reason is None:
+            return None
+        for name in names:
+            state.pop(name, None)
+        message = ("[BATTLE_FLOW] {}: {} for {:.0f}s in the battle step "
+                   "-> partner on FIELD, put it back (down) and hand over to after (result unknown)").format(
+                       battle_flow_key, reason, elapsed)
+        print(message)
+        trace = getattr(self, "_za_trace", None)
+        if callable(trace):
+            trace(message)
+        note = getattr(self, "ZA_battle_outcome_note", None)
+        if callable(note):
+            note(None, "unknown", "partner_field_in_battle_step", key=battle_flow_key)
+        for method_name in ("ZA_MOVE_SEE", "ZA_ZL_ACTION"):
+            release = getattr(self, method_name, None)
+            if callable(release):
+                release("END")
+        self.etc_sendCommand("Lbutton_down")
+        self.wait(1.0)
+        state["after_partner_forced"] = True
+        # 23回目（確認役 22回目の指摘・抜け先）: 表示を見ないまま続けて上限に届いた回数（after が地図の判定によらず手持ちとして
+        # 扱う目安。本当の戦闘の表示・戦闘前へ戻す印・その場の再戦で数え直す。after から戦闘の Step へ戻っても続ける）
+        state["battle_step_limit_count"] = int(state.get("battle_step_limit_count") or 0) + 1
+        # 22回目（問題A）: after が最初の FIELD で「しまえた」として次へ進まないよう、手持ちの扱いに入った時刻を付ける
+        state["after_partner_seen_at"] = time.monotonic()
+        return after_ret
+
+    def _ZA_story_battle_evidence_seen(self, battle_flow_key, state, how):
+        """12/15 F153（24回目。確認役 23回目の指摘・条件147）: この1戦（戦闘前が始まりを決めてから）で本当の戦闘らしい様子
+        （戦闘の表示を直近3回中2回・Lv＋地図の判定が偽の合計5秒）を見た印を付ける。同じ戦闘で「様子の無いまま戦闘前へ
+        戻した」回数も消す（本当の戦闘があった）。"""
+        if not state.get("battle_real_seen"):
+            state["battle_real_seen"] = str(how)
+            print("[BATTLE_FLOW] {}: real battle seen ({})".format(battle_flow_key, how))
+        returns = getattr(self, "_za_story_battle_no_evidence_returns", None)
+        if isinstance(returns, dict):
+            returns.pop(str(battle_flow_key), None)
+        # 25回目: 戻した回数を消す Step。26回目: 戻しを決めた after の Step（_za_story_battle_back_from）も
+        for name in ("_za_story_battle_back_next", "_za_story_battle_back_from"):
+            records = getattr(self, name, None)
+            if isinstance(records, dict):
+                records.pop(str(battle_flow_key), None)
+
+    def _ZA_story_battle_no_evidence_back(self, battle_flow_key, state, next_ret, guri=False, end_pictures=()):
+        """12/15 F153（24回目。確認役 23回目の指摘・条件147。相談の結果「案B」）: after が FIELD（手持ちをしまえた）で次の
+        Step へ進む前に呼ぶ。戦闘の Step の上限で手持ちとみた1戦（after_partner_forced か、上限の回数が残る1戦）で、
+        - 戦闘前が会話を送らずに Lv だけで始まりを決め（entry_lv_only。会話の要らない戦闘前・負けた後の会話なしの再戦・
+          見張りを打ち切った後）、
+        - この1戦で本当の戦闘らしい様子（_ZA_story_battle_evidence_seen）を一度も見ていない
+        なら、出たままの手持ちを戦闘の始まりと取り違えただけとみて、次の Step へ進まず戦闘前（entry_return）へ戻す（目当ての
+        戦闘を飛ばさない）。
+        - 見張る戦闘だけ（戦闘中に地図の判定が真にならず、様子を見落としにくい）。見張らない戦闘（ユカリの連戦・最終章など。
+          戦闘中も地図の判定が真になりうる）・GURI の選択肢の戦闘・stray（従来どおり戦闘前へ戻る）は従来どおり次へ。
+        - 同じ戦闘で ZA_STORY_BATTLE_NO_EVIDENCE_RETURNS 回（1回）戻した後は、従来どおり次の Step へ進む（往復しない）。回数は
+          状態の作り直し・リセットでは消さない（本当の戦闘らしい様子を見た時と、次の Step へ着いた時に消す。25回目:
+          _ZA_story_battle_return_step_seen・600秒の上限。26回目: 章の表で after より後ろの Step へ着いた時も）。
+        - 25回目: 戻す時は、わざと負けのあきらめの時計を数え直す（戻した後の本当の1戦でわざと負けられるように）。
+        - 戻した戦闘前には上限を付ける（_ZA_story_battle_return_watch_start。戦闘前にいた合計600秒で次の Step へ）。
+        - 手持ちがしまえないまま次へ進む所（60秒）では呼ばない（戦闘前へ戻しても、出たままの Lv をまた戦闘の始まりにする）。
+        戻す時は戦闘前の Step、戻さない時は None。"""
+        if not (state.get("after_partner_forced") or int(state.get("battle_step_limit_count") or 0) > 0):
+            return None
+        if guri or state.get("stray_return"):
+            return None
+        entry_return = state.get("entry_return")
+        if not entry_return or not state.get("entry_lv_only") or state.get("battle_real_seen"):
+            return None
+        excluded = getattr(self, "_ZA_story_partner_watch_excluded", None)
+        if not callable(excluded) or excluded(battle_flow_key):
+            return None
+        returns = getattr(self, "_za_story_battle_no_evidence_returns", None)
+        if not isinstance(returns, dict):
+            returns = {}
+            self._za_story_battle_no_evidence_returns = returns
+        key = str(battle_flow_key)
+        trace = getattr(self, "_za_trace", None)
+        nexts = getattr(self, "_za_story_battle_back_next", None)
+        if not isinstance(nexts, dict):
+            nexts = {}
+            self._za_story_battle_back_next = nexts
+        froms = getattr(self, "_za_story_battle_back_from", None)
+        if not isinstance(froms, dict):
+            froms = {}
+            self._za_story_battle_back_from = froms
+        if int(returns.get(key) or 0) >= int(getattr(self, "ZA_STORY_BATTLE_NO_EVIDENCE_RETURNS", 1)):
+            returns.pop(key, None)
+            nexts.pop(key, None)
+            froms.pop(key, None)
+            message = ("[BATTLE_FLOW] {}: again no real battle after going back to {} "
+                       "-> next step {} (result unknown)").format(battle_flow_key, entry_return, next_ret)
+            print(message)
+            if callable(trace):
+                trace(message)
+            return None
+        returns[key] = int(returns.get(key) or 0) + 1
+        # 25回目（確認役 24回目の指摘）: 戻した回数は、次の Step へ着いた時（どの出口でも）に消す（_ZA_story_battle_return_step_seen）
+        nexts[key] = next_ret
+        # 26回目（確認役 25回目の指摘・条件164）: 戻しを決めた after の Step。章の表でこれより後ろの Step へ着いたら（after の次の
+        # Step を通らない先への中継でも）戻した回数と上限を消す（_ZA_story_battle_return_step_seen）
+        froms[key] = str(getattr(self, "_za_story_battle_return_last_state", "") or "")
+        # 25回目（確認役 24回目の指摘）: 主画面の全対人戦のわざと負けで、取り違えた1戦が使ったあきらめの時計（240秒）を数え直す
+        # （戻した後の本当の1戦でわざと負けられるように。取り違えた1戦の間にあきらめていたら、それも取り消す）
+        debug_states = getattr(self, "_za_battle_debug_states", None)
+        debug_state = debug_states.get(key) if isinstance(debug_states, dict) else None
+        if isinstance(debug_state, dict):
+            debug_state.pop("started_at", None)
+            if debug_state.get("defeat_picture") == "GIVEUP_TIMEOUT":
+                debug_state["completed"] = False
+                debug_state["defeat_picture"] = ""
+                debug_completed = getattr(self, "_za_battle_debug_completed", None)
+                if isinstance(debug_completed, set):
+                    debug_completed.discard(key)
+        message = ("[BATTLE_FLOW] {}: the battle step limit took the Lv as the partner and no real battle was seen "
+                   "(started from the Lv only at {}) -> back to {}, not {}").format(
+                       battle_flow_key, entry_return, entry_return, next_ret)
+        print(message)
+        if callable(trace):
+            trace(message)
+        watch_start = getattr(self, "_ZA_story_battle_return_watch_start", None)
+        if callable(watch_start):
+            watch_start(battle_flow_key, next_ret, "no real battle")
+            # 28回目（確認役 27回目の指摘・問題3）: 目当ての戦闘の後にだけ出る終わりの絵（4択）も覚える（戻した戦闘前で A を押さない）
+            target_only = getattr(self, "ZA_STORY_BATTLE_TARGET_ONLY_END_PICTURES", frozenset())
+            own_ends = tuple(picture for picture in tuple(end_pictures or ()) if picture in target_only)
+            watch = (getattr(self, "_za_story_battle_return_watch", None) or {}).get(str(battle_flow_key))
+            if own_ends and isinstance(watch, dict):
+                watch["end_pictures"] = own_ends
+        self._ZA_story_battle_flow_reset(battle_flow_key, "no_real_battle_back_to_before")
+        return entry_return
+
+    def _ZA_story_battle_return_watch_start(self, battle_flow_key, next_ret, why):
+        """12/15 F153（24回目。確認役 23回目の指摘・相談の結果「戻した後の戦闘前に専用の上限」）: after が次の Step へ進まず
+        戦闘前へ戻した時（戦闘らしい様子の無い1戦・stray の戦闘の後）に呼ぶ。戻した戦闘前にいた時間の合計（戦闘前が呼ばれる
+        間が2分を超えた分は数えない。25回目から、前に見た時から別の Step を通った間も、2分以内でも数えない＝立て直し・中継・
+        リセットで別の Step にいる間は数えない。26回目（確認役 25回目の指摘・条件163。相談の結果）: 同じ Step 名のまま行う立て直し
+        （戻し先が戦闘前そのもののベンチ・時刻変更・リセットの前処理、その場の ResetDebug）は、2分以内なら数える＝戦闘の入口で
+        戦闘を始めようとしている時間の一部。数えないと、戦闘前が短く呼ばれては立て直す、をくり返す時に上限に届かない。2分を
+        超えた間は足さないだけで、合計は0に戻さない）が ZA_STORY_BATTLE_RETURN_BEFORE_LIMIT 秒（600秒）になっても戦闘が始まらなければ、
+        戦闘前は「不明」と書いて next_ret へ進む（もう勝った相手・いない相手を探し続けない）。戦闘が始まったら（ACTIVE_SEEN の
+        印）消す。状態の作り直し・リセットでは消さない（25回目: 次の Step へ着いた時に消す）。"""
+        if not next_ret:
+            return
+        watches = getattr(self, "_za_story_battle_return_watch", None)
+        if not isinstance(watches, dict):
+            watches = {}
+            self._za_story_battle_return_watch = watches
+        # 26回目（確認役 25回目の指摘・条件164）: 戻しを決めた after の Step（章の表でこれより後ろの Step へ着いたら消す）
+        watches[str(battle_flow_key)] = {"next": next_ret, "why": str(why), "total": 0.0, "last": None, "seq": None,
+                                         "after": str(getattr(self, "_za_story_battle_return_last_state", "") or "")}
+
+    def _ZA_story_battle_return_watch_stop(self, battle_flow_key):
+        """24回目: 戻した後の戦闘前の上限を終える（戦闘が始まった）。"""
+        watches = getattr(self, "_za_story_battle_return_watch", None)
+        if isinstance(watches, dict):
+            watches.pop(str(battle_flow_key), None)
+
+    def _ZA_story_battle_return_watch_check(self, battle_flow_key):
+        """24回目: 戦闘前の始めに呼ぶ。戻した後の上限に届いたら進む先の Step、それ以外は None。"""
+        import time
+        watches = getattr(self, "_za_story_battle_return_watch", None)
+        if not isinstance(watches, dict):
+            return None
+        watch = watches.get(str(battle_flow_key))
+        if not watch:
+            return None
+        now = time.monotonic()
+        last = watch.get("last")
+        # 25回目（確認役 24回目の指摘・条件153）: 前に見た時から別の Step を通った（Step の切り替えの数が変わった）間は、2分以内でも
+        # 数えない（目的地の印を見失った中継・立て直し・リセットの寄り道をくり返しても、戦闘前にいた時間だけを足す）
+        change_seq = int(getattr(self, "_za_story_dispatch_change_seq", 0) or 0)
+        if (last is not None and watch.get("seq") == change_seq
+                and now - float(last) <= 120.0):
+            watch["total"] = float(watch.get("total") or 0.0) + (now - float(last))
+        watch["last"] = now
+        watch["seq"] = change_seq
+        if float(watch.get("total") or 0.0) < float(getattr(self, "ZA_STORY_BATTLE_RETURN_BEFORE_LIMIT", 600.0)):
+            return None
+        watches.pop(str(battle_flow_key), None)
+        # 25回目（確認役 24回目の指摘）: 次の Step へ進むので、戻した回数も消す（同じ実行で同じ戦闘へもう一度来ても効かない）
+        for name in ("_za_story_battle_no_evidence_returns", "_za_story_battle_back_next",
+                     "_za_story_battle_back_from"):
+            records = getattr(self, name, None)
+            if isinstance(records, dict):
+                records.pop(str(battle_flow_key), None)
+        message = ("[BATTLE_FLOW] {}: no battle started for {:.0f}s at the battle entry after going back ({}) "
+                   "-> next step {} (result unknown)").format(
+                       battle_flow_key, float(watch["total"]), watch.get("why"), watch["next"])
+        print(message)
+        trace = getattr(self, "_za_trace", None)
+        if callable(trace):
+            trace(message)
+        note = getattr(self, "ZA_battle_outcome_note", None)
+        if callable(note):
+            note(None, "unknown", "no_battle_after_back_to_before", key=battle_flow_key)
+        # 37回目（確認役 36回目の指摘・条件219）: 次の Step へ進むので、記録の4択の2つの数（Lv と同時の回数・1回だけの回数）も消す
+        # （同じ実行で同じ戦闘へもう一度来た時に、早く届かない）
+        for counts_name in ("_za_story_end_picture_with_level", "_za_story_end_picture_once"):
+            counts = getattr(self, counts_name, None)
+            if isinstance(counts, dict):
+                counts.pop(str(battle_flow_key), None)
+        self._ZA_story_battle_flow_reset(battle_flow_key, "no_battle_after_back_to_before")
+        return watch["next"]
+
+    def _ZA_story_battle_return_step_seen(self, current_state):
+        """12/15 F153（25回目。確認役 24回目の指摘・条件153・155）: Step を呼ぶたびに（ZA_story_event_entry_recovery_step の
+        始め。やられた時の立て直し・ResetDebug のリセットの早い戻りより先）呼ぶ。
+        - Step が替わった数（_za_story_dispatch_change_seq）を数える。戻した後の戦闘前の上限は、前に見た時から別の Step を
+          通った間を数えない（2分以内の中継・立て直し・リセットの寄り道も）。
+        - 次の Step（after が進む先）へ着いたら、その戦闘の「様子の無いまま戦闘前へ戻した回数」と戻した後の上限を消す（600秒の
+          上限・様子の無い本当の戦闘・結果の印から戦闘の Step へ進んだ時など、どの出口でも。同じ実行で同じ戦闘へもう一度来た
+          時＝ResetDebug のリセットの後に、前の回の値を使わない）。
+        - 26回目: 章の表で、戻しを決めた after の Step より後ろの Step へ着いた時も消す（after の次の Step を通らない先への中継）。"""
+        state_name = str(current_state)
+        if getattr(self, "_za_story_battle_return_last_state", None) == state_name:
+            return
+        self._za_story_battle_return_last_state = state_name
+        self._za_story_dispatch_change_seq = int(getattr(self, "_za_story_dispatch_change_seq", 0) or 0) + 1
+        cleared = []
+        watches = getattr(self, "_za_story_battle_return_watch", None)
+        if isinstance(watches, dict):
+            for key, watch in list(watches.items()):
+                if isinstance(watch, dict) and str(watch.get("next")) == state_name:
+                    watches.pop(key, None)
+                    cleared.append(str(key))
+        nexts = getattr(self, "_za_story_battle_back_next", None)
+        returns = getattr(self, "_za_story_battle_no_evidence_returns", None)
+        froms = getattr(self, "_za_story_battle_back_from", None)
+        if isinstance(nexts, dict):
+            for key, next_state in list(nexts.items()):
+                if str(next_state) == state_name:
+                    nexts.pop(key, None)
+                    if isinstance(returns, dict):
+                        returns.pop(key, None)
+                    if isinstance(froms, dict):
+                        froms.pop(key, None)
+                    if str(key) not in cleared:
+                        cleared.append(str(key))
+        if cleared:
+            message = "[BATTLE_FLOW] reached the next step {}: clear the going-back records of {}".format(
+                state_name, ", ".join(cleared))
+            print(message)
+            trace = getattr(self, "_za_trace", None)
+            if callable(trace):
+                trace(message)
+        # 26回目（確認役 25回目の指摘・条件164。相談の結果）: after の次の Step を通らずに先へ進んだ時（目的地の印を見失った時の
+        # 先への中継など）も消す。章ごとの Step の表（物語の順）で、戻しを決めた after の Step より後ろ（後の章を含む）に置かれた
+        # Step へ着いたら、その戦闘の戻した回数と上限を消す。同じか前（戦闘前より前へ戻す中継・戦闘前と after の間の中継・
+        # ゲームを戻すリセットの戻し先）と、表に無い Step は寄り道として残す（12/15 に全54戦を調べ、戦闘前・戦闘の Step・after の
+        # 戻り先が after より後ろに置かれた戦闘は無い。after より後ろの中継は W_LANK_MOVE11 の ABSOL_MOVE0 だけ）
+        position_of = getattr(self, "_ZA_story_step_position", None)
+        pending = set(watches) if isinstance(watches, dict) else set()
+        if isinstance(nexts, dict):
+            pending.update(nexts)
+        here = position_of(state_name) if (pending and callable(position_of)) else None
+        passed = []
+        if here is not None:
+            for key in sorted(str(k) for k in pending):
+                watch = watches.get(key) if isinstance(watches, dict) else None
+                after_name = (watch.get("after") if isinstance(watch, dict) else None) or (
+                    froms.get(key) if isinstance(froms, dict) else None)
+                there = position_of(after_name) if after_name else None
+                if there is None or here <= there:
+                    continue
+                for records in (watches, nexts, returns, froms):
+                    if isinstance(records, dict):
+                        records.pop(key, None)
+                passed.append(key)
+        if passed:
+            message = "[BATTLE_FLOW] reached {} after the battle steps: clear the going-back records of {}".format(
+                state_name, ", ".join(passed))
+            print(message)
+            trace = getattr(self, "_za_trace", None)
+            if callable(trace):
+                trace(message)
+
+    def _ZA_story_battle_result_unsure(self, battle_flow_key, state):
+        """12/15 F153（25回目。確認役 24回目の指摘・条件143・156）: この1戦の勝ちを FIELD・入口アイコンだけで書かない時 True。
+        上限の回数が残る1戦（上限で手持ちとみた後、本当の戦闘の表示を見ていない）と、様子の無いまま戦闘前へ戻した後で、まだ
+        本当の戦闘らしい様子を見ていない1戦（戻した後は状態を作り直すので、上限の回数では分からない）。"""
+        if int(state.get("battle_step_limit_count") or 0) > 0:
+            return True
+        if state.get("battle_real_seen"):
+            return False
+        returns = getattr(self, "_za_story_battle_no_evidence_returns", None)
+        return bool(isinstance(returns, dict) and int(returns.get(str(battle_flow_key)) or 0) > 0)
+
+    def _ZA_story_battle_back_pending(self, battle_flow_key, state):
+        """12/15 F153（26回目。確認役 25回目の指摘・条件147・162。相談の結果）: 様子の無いまま戦闘前へ戻した後（stray の戦闘の
+        後に戦闘前へ戻した時も）で、まだ本当の戦闘らしい様子を見ていない間 True。戦闘前は入口アイコンを結果にせず、戦闘の Step
+        はミッション達成を勝ちと書かない。
+        27回目（確認役 26回目の指摘・条件165。相談の結果）: 戦闘前はミッション達成も結果にせず、stray の戦闘の後に戻した間は
+        コインも結果にしない。戦闘の Step は stray の後に戻した間も、入口アイコン・ミッション達成を勝ちと書かない（不明）。
+        28回目（確認役 27回目の指摘・問題1・3）: 入口アイコンは stray の後も結果にしない。目当ての戦闘の後にだけ出る終わりの絵
+        （4択）は、戻した戦闘前が A を押さず after の進む先へ渡す（_ZA_story_battle_before_end_picture_next）。"""
+        if state.get("battle_real_seen"):
+            return False
+        key = str(battle_flow_key)
+        returns = getattr(self, "_za_story_battle_no_evidence_returns", None)
+        if isinstance(returns, dict) and int(returns.get(key) or 0) > 0:
+            return True
+        watches = getattr(self, "_za_story_battle_return_watch", None)
+        return bool(isinstance(watches, dict) and watches.get(key))
+
+    def _ZA_story_step_position(self, state_name):
+        """12/15 F153（26回目。確認役 25回目の指摘・条件164）: 章ごとの Step の表（STATE_N_STORY_FUNCTION。物語の順）での位置
+        （章の番号, 表の中の番号）。表に無い Step は None。"""
+        name = str(state_name or "")
+        head = name.split("_STORY_", 1)[0]
+        if "_STORY_" not in name or not head.isdigit():
+            return None
+        table = getattr(self, "STATE_{}_STORY_FUNCTION".format(head), None)
+        if not isinstance(table, dict) or name not in table:
+            return None
+        return (int(head), list(table).index(name))
+
+    def _ZA_story_partner_mark_clear_on_real_battle(self, battle_flow_key, state, reason=None):
+        """12/15 F153（19回目。確認役 18回目の指摘・条件114）: 手持ちがしまえないまま戻した時の「出たままの印」
+        （partner_out_at_respawn）と戻した回数（partner_stuck_returns）を、本当の1戦が始まった時に消す。印が本当の1戦まで
+        残ると、表示の出ない戦闘で暗転を取りこぼし目的地の印で手持ちが出ていた時に、本当の負けを書かない。
+
+        本当の1戦とみるのは: reason を渡された時（戦闘の表示を見た）、戦闘前が会話を送った後の Lv、見張る戦闘で地図の判定が
+        偽の Lv（見張る戦闘は戦闘中に地図の判定が真にならない）。見張らない戦闘で会話の無い Lv は手持ちのことがあるので消さない
+        （その1戦は目的地の印で、手持ちが出ていれば負けと書かずに戦闘前へ戻す）。消したら True。
+        """
+        if not (state.get("partner_out_at_respawn") or state.get("partner_stuck_returns")):
+            return False
+        real = reason
+        if not real:
+            excluded = getattr(self, "_ZA_story_partner_watch_excluded", None)
+            if state.get("comment_closed_before_battle"):
+                real = "after the comment"
+            elif not (callable(excluded) and excluded(battle_flow_key)):
+                # 20回目（確認役 19回目の指摘）: 地図の判定の1コマの外れで消さない。0.3秒おきに3回とも偽の時だけ
+                no_map = True
+                for look in range(3):
+                    if look:
+                        self.wait(0.3)
+                    if self.image_check("POKEMON_ZA_NO_BATTLE_FIELD_HARD_CHECK"):
+                        no_map = False
+                        break
+                if no_map:
+                    real = "level without the map"
+        if not real:
+            return False
+        state.pop("partner_out_at_respawn", None)
+        state.pop("partner_stuck_returns", None)
+        message = "[BATTLE_FLOW] {}: a real battle started ({}) -> clear the partner-out mark".format(
+            battle_flow_key, real)
+        print(message)
+        trace = getattr(self, "_za_trace", None)
+        if callable(trace):
+            trace(message)
+        return True
+
+    def _ZA_story_partner_mark_put_away_check(self, battle_flow_key, state, stop_reason):
+        """12/15 F153（20回目。確認役 19回目の指摘・条件114 の前半）: 手持ちがしまえないまま戻した印は、戦闘前で Lv の無い
+        FIELD（stop_reason == "field"）が合わせて3秒続いたら（手持ちがしまわれた）消す。Lv を見たら数え直す。戦闘前は目的地へ
+        向かう移動を挟むので、FIELD の間が10秒まであいても続きとみる。消したら True。"""
+        if not (state.get("partner_out_at_respawn") or state.get("partner_stuck_returns")
+                or state.get("partner_watch_gave_up")):
+            state.pop("before_partner_gone_since", None)
+            state.pop("before_partner_gone_last", None)
+            return False
+        # 21回目（確認役 20回目の指摘・条件134）: 画面の決まりがある戦闘（TOWER_72 など）は、Lv が出たままでも3秒で field と
+        # 判定される。Lv が見えている回は「しまえた」と数えない（数え直す）
+        if stop_reason == "active_level" or (
+                stop_reason == "field" and self.image_check("POKEMON_ZA_BATTLE_ACTIVE_LEVEL")):
+            state.pop("before_partner_gone_since", None)
+            state.pop("before_partner_gone_last", None)
+            return False
+        if stop_reason != "field":
+            return False
+        now = time.monotonic()
+        gone_since = state.get("before_partner_gone_since")
+        gone_last = state.get("before_partner_gone_last")
+        if gone_since is None or gone_last is None or now - float(gone_last) > 10.0:
+            gone_since = state["before_partner_gone_since"] = now
+        state["before_partner_gone_last"] = now
+        if now - float(gone_since) < 3.0:
+            return False
+        state.pop("before_partner_gone_since", None)
+        state.pop("before_partner_gone_last", None)
+        # 21回目（確認役 20回目の指摘・条件133）: 見張りの打ち切りの印も消す（しまえた後の本当の1戦の負けを書く）
+        gave_up = bool(state.pop("partner_watch_gave_up", None))
+        if gave_up:
+            state.pop("partner_check_timeouts", None)
+            message = ("[BATTLE_FLOW] {}: partner put away before the battle (FIELD without the level) "
+                       "-> clear the watch give-up mark").format(battle_flow_key)
+            print(message)
+            trace = getattr(self, "_za_trace", None)
+            if callable(trace):
+                trace(message)
+        clear_mark = getattr(self, "_ZA_story_partner_mark_clear_on_real_battle", None)
+        cleared = bool(callable(clear_mark) and clear_mark(
+            battle_flow_key, state, "FIELD without the level before the battle (put away)"))
+        return cleared or gave_up
+
+    def _ZA_story_battle_before_partner_out(self, battle_flow_key, state, before_state=None):
+        """12/15 F153（11回目。確認役 10回目の指摘）: 戦闘前が見た Lv が、手持ちが出たままのフィールドかを見る。真なら
+        呼び出し元は戦闘前に留まる（新しい1戦にしない・別の相手との戦闘にしない）。before_state は呼び出した戦闘前の Step。
+
+        見分けは「地図の判定（NO_BATTLE_FIELD_HARD_CHECK: 左下の手持ちの欄＋手持ちのアイコン＋戦闘の表示なし）が真の Lv」。
+        12/15 の両画面の勝ち負けの動画101本（1〜2章）では、戦闘中にこの判定が真になったのは1コマだけで、真が続いたのは
+        負けた後に手持ちが出たままの所（主画面 TOWER_82 03:35）だけ。会話・選択肢の見本が地図・Lv と同時に当たったコマは0
+        （実機では選択肢の見本は Lv・手持ちの欄が見える間は当たらない: image_check_confirmation）。
+
+        - 戦闘の表示（逃げるの印か相手のボールの列）が見えたら本当の戦闘: 印（打ち切りも）を消して偽。
+        - 見張らない戦闘（_ZA_story_partner_watch_excluded）は偽（15回目。確認役 14回目の指摘）。
+        - 見張りを打ち切った戦闘は、表示を見るか戦闘の状態を消すまで偽（15回目）。
+        - 地図の判定が偽なら口を出さない（偽。表示の出ない戦闘・会話の画面など）。
+        - 負けて戻した後（RETRY_ENTRY の印）は見張る。そうでない時に見張りを始めるのは、会話が要る戦闘前（before_state が
+          会話の要らない一覧に無い）で、まだ会話を送っていない時だけ（15回目。会話を送った後の Lv はこの戦闘の始まり。
+          会話の要らない戦闘前は戦闘の始まりと見分けられない）。その場で始めた見張りは、しまえて Lv が10秒より長く消えた
+          後に会話を送っていたら終える。
+        - 時計は Lv を最初に見た時から数える（15回目。戻した時刻からではない）。しまえて Lv が10秒より長く消えた後にまた
+          出た時は数え直す（打ち切りの回数も）。
+        - 地図と同時に当たった会話・選択肢の見本は取り違えとして A・B を押さず、会話を送った印も付けない。選択肢の見本は、
+          当たり続ける間は最大 ZA_STORY_PARTNER_CHOICE_HOLD 秒（6秒）待ってから十字の下へ進む。
+        - 戦闘の表示の無い Lv が2秒続いたら十字の下で手持ちをしまう（4秒おき。主画面 TOWER_82 12/15 03:35 は十字の下
+          1回でしまえた）。しまえば Lv が消え、従来どおり目的地へ向かって話しかける。
+        - しまえないまま決めた秒（ZA_STORY_DEFEAT_PARTNER_FIELD_LIMIT・60秒）を ZA_STORY_PARTNER_WATCH_TIMEOUTS 回（3回・
+          約3分）続けたら見張りを打ち切り、従来どおり Lv を戦闘の始まりにする（15回目。14回目は例外にしたが、戦闘前の Step
+          は action 4 の戻し先が無く、同じ Step のやり直しが1時間に9回目で止まる）。打ち切った後に戦闘の表示も負けの印も
+          無いまま目的地の印で戦闘前へ戻した1戦は、負けと書かない（戦闘の Step の目的地の印の所）。
+        """
+        names = ("partner_check_after_defeat", "partner_check_lv_since", "partner_check_lv_last",
+                 "partner_check_down_at", "partner_check_select_a", "partner_check_misread_noted",
+                 "partner_check_choice_since", "partner_check_choice_last", "partner_check_on_demand",
+                 "partner_check_seen_at")
+        trace = getattr(self, "_za_trace", None)
+        if self.image_check("POKEMON_ZA_ESCAPE") or self.image_check("POKEMON_ZA_BATTLE_BALL_CHECK"):
+            for name in names + ("partner_check_timeouts", "partner_watch_gave_up"):
+                state.pop(name, None)
+            # 19回目: 本当の戦闘の表示。手持ちがしまえないまま戻した時の印も消す
+            clear_mark = getattr(self, "_ZA_story_partner_mark_clear_on_real_battle", None)
+            if callable(clear_mark):
+                clear_mark(battle_flow_key, state, "battle display before the battle")
+            return False
+        excluded = getattr(self, "_ZA_story_partner_watch_excluded", None)
+        if callable(excluded) and excluded(battle_flow_key):
+            for name in names + ("partner_check_timeouts",):
+                state.pop(name, None)
+            return False
+        if state.get("partner_watch_gave_up"):
+            return False
+        # 21回目（確認役 20回目の指摘・条件135）: 地図の判定の1回の外れで「手持ちではない（戦闘の始まり）」と決めない。Lv が
+        # 見えている間は0.3秒おきに3回まで見直し、3回とも偽の時だけ。途中で Lv が消えたら見直しをやめ、従来どおり（地図の判定が
+        # 偽として）扱う
+        map_seen = False
+        for look in range(3):
+            if look:
+                self.wait(0.3)
+                if not self.image_check("POKEMON_ZA_BATTLE_ACTIVE_LEVEL"):
+                    break
+            if self.image_check("POKEMON_ZA_NO_BATTLE_FIELD_HARD_CHECK"):
+                map_seen = True
+                break
+        if not map_seen:
+            return False
+        now = time.monotonic()
+        since = state.get("partner_check_after_defeat")
+        # 見張りが最後に Lv＋地図を見た時刻（選択肢の見本を待つ間も更新する。Lv の2秒の数えとは別）
+        seen_last = state.get("partner_check_seen_at")
+        if since is None:
+            # 負けて戻した後でない時に見張りを始めるのは、会話が要る戦闘前で、まだ会話を送っていない時だけ
+            exempt = getattr(self, "ZA_STORY_BATTLE_BEFORE_COMMENT_EXEMPT_STATES", ())
+            if (before_state is None or before_state in exempt
+                    or state.get("comment_closed_before_battle")):
+                return False
+            message = ("[BATTLE_RESPAWN] {}: level with the map before the battle (partner out) "
+                       "-> put it back first, not a new battle").format(battle_flow_key)
+            print(message)
+            if callable(trace):
+                trace(message)
+            since = state["partner_check_after_defeat"] = now
+            state["partner_check_on_demand"] = True
+            for name in ("partner_check_lv_since", "partner_check_lv_last", "partner_check_down_at",
+                         "partner_check_choice_since", "partner_check_choice_last", "partner_check_timeouts"):
+                state.pop(name, None)
+        elif seen_last is None or now - float(seen_last) > 10.0:
+            if (seen_last is not None and state.get("partner_check_on_demand")
+                    and state.get("comment_closed_before_battle")):
+                # その場で始めた見張りでしまえた後に会話を送った: この Lv は戦闘の始まり
+                for name in names + ("partner_check_timeouts",):
+                    state.pop(name, None)
+                return False
+            # 時計は Lv を最初に見た時から（戻した時刻からではない）。しまえて Lv が10秒より長く消えた後は数え直す
+            since = state["partner_check_after_defeat"] = now
+            for name in ("partner_check_lv_since", "partner_check_lv_last", "partner_check_down_at",
+                         "partner_check_choice_since", "partner_check_choice_last"):
+                state.pop(name, None)
+            if seen_last is not None:
+                state.pop("partner_check_timeouts", None)
+        state["partner_check_seen_at"] = now
+        limit = float(getattr(self, "ZA_STORY_DEFEAT_PARTNER_FIELD_LIMIT", 60.0))
+        if now - float(since) >= limit:
+            timeouts = int(state.get("partner_check_timeouts") or 0) + 1
+            state["partner_check_timeouts"] = timeouts
+            max_timeouts = max(1, int(getattr(self, "ZA_STORY_PARTNER_WATCH_TIMEOUTS", 3)))
+            message = ("[BATTLE_RESPAWN] {}: partner still out with the map before the battle {:.0f}s "
+                       "({}/{})").format(battle_flow_key, now - float(since), timeouts, max_timeouts)
+            print(message)
+            if callable(trace):
+                trace(message)
+            if timeouts >= max_timeouts:
+                for name in names + ("partner_check_timeouts",):
+                    state.pop(name, None)
+                state["partner_watch_gave_up"] = True
+                message = ("[BATTLE_RESPAWN] {}: partner stays out on FIELD before the battle ({} x {:.0f}s) "
+                           "-> stop watching, take the level as the battle (no step error)").format(
+                               battle_flow_key, timeouts, limit)
+                print(message)
+                if callable(trace):
+                    trace(message)
+                return False
+            since = state["partner_check_after_defeat"] = now
+            state.pop("partner_check_down_at", None)
+        choice_picture = next((picture for picture in (
+            "POKEMON_ZA_1_SELECT", "POKEMON_ZA_2_SELECT", "POKEMON_ZA_3_SELECT", "POKEMON_ZA_4_SELECT",
+            "POKEMON_ZA_HELP_MARKER") if self.image_check(picture)), None)
+        if choice_picture is not None:
+            choice_since = state.get("partner_check_choice_since")
+            choice_last = state.get("partner_check_choice_last")
+            if choice_since is None or choice_last is None or now - float(choice_last) > 3.0:
+                choice_since = state["partner_check_choice_since"] = now
+            state["partner_check_choice_last"] = now
+            if now - float(choice_since) < float(getattr(self, "ZA_STORY_PARTNER_CHOICE_HOLD", 6.0)):
+                self.wait(0.3)
+                return True
+            if not state.get("partner_check_misread_noted"):
+                state["partner_check_misread_noted"] = True
+                message = ("[BATTLE_RESPAWN] {}: {} with the map and Lv before the battle for {:.0f}s "
+                           "-> misread of the field, put the partner back (down)").format(
+                               battle_flow_key, choice_picture, now - float(choice_since))
+                print(message)
+                if callable(trace):
+                    trace(message)
+        lv_since = state.get("partner_check_lv_since")
+        lv_last = state.get("partner_check_lv_last")
+        if lv_since is None or lv_last is None or now - float(lv_last) > 3.0:
+            lv_since = state["partner_check_lv_since"] = now
+        state["partner_check_lv_last"] = now
+        # 21回目（確認役 20回目の指摘・相談の結果）: 録画に無い戦闘は、Lv＋地図の判定が真（表示なし）が10秒続くまで押さない
+        # （戦闘の始まりなら、その間に逃げるの印か相手のボールの列が出て、上で本当の戦闘になる）
+        down_after_of = getattr(self, "_ZA_story_partner_down_after", None)
+        down_after = float(down_after_of(battle_flow_key)) if callable(down_after_of) else 2.0
+        if (now - float(lv_since) >= down_after
+                and now - float(state.get("partner_check_down_at") or 0.0) >= 4.0):
+            first = state.get("partner_check_down_at") is None
+            state["partner_check_down_at"] = now
+            for method_name in ("ZA_MOVE_SEE", "ZA_ZL_ACTION"):
+                release = getattr(self, method_name, None)
+                if callable(release):
+                    release("END")
+            self.etc_sendCommand("Lbutton_down")
+            message = ("[BATTLE_RESPAWN] {}: partner out before the battle "
+                       "-> put it back (down)").format(battle_flow_key)
+            print(message)
+            if first and callable(trace):
+                trace(message)
+            self.wait(1.0)
+        else:
+            self.wait(0.3)
+        return True
+
     def ZA_story_Template_battle_before_active_level(
             self, noprg_ret, prg_ret, battle_flow_key=None,
             green_check=0, no_filed=0, sleeptime=0.5,
@@ -22551,6 +24205,13 @@ class ZA_story_Base(ImageProcPythonCommand):
             state["phase"] not in {"RESULT_CANDIDATE", "RESULT_SEEN"}
             and not state["result_seen"])
         if self.image_check("POKEMON_ZA_BATTLE_ACTIVE_LEVEL"):
+            partner_out = getattr(self, "_ZA_story_battle_before_partner_out", None)
+            if callable(partner_out) and partner_out(battle_flow_key, state, noprg_ret):
+                return noprg_ret   # 12/15 F153（11回目）: 負けて戻した直後の手持ちの Lv。しまってから話しかける
+            # 19回目（確認役 18回目の指摘・条件114）: 本当の1戦の始まりなら、手持ちがしまえないまま戻した時の印を消す
+            clear_mark = getattr(self, "_ZA_story_partner_mark_clear_on_real_battle", None)
+            if callable(clear_mark):
+                clear_mark(battle_flow_key, state)
             state["active_seen"] = True
             state["field_result_count"] = 0
             state["field_result_since"] = None
@@ -22718,6 +24379,15 @@ class ZA_story_Base(ImageProcPythonCommand):
             # 同じ値になるため、明示キーなしでも3関数で状態を共有できる。
             battle_flow_key = noprg_ret
         state = self._ZA_story_battle_flow_state(battle_flow_key)
+        # 2026-12-14 F153: 戦闘後の処理（after）が「負けたら戦闘前へ戻すか」を決めるために、再戦する戦闘かを覚える
+        state["rebattle"] = int(rebattle)
+        # 32回目（確認役 31回目の指摘・問題4。相談の結果）: 戻した戦闘前から始まった1戦（戻しの記録に4択があった）は、最初の A の前に
+        # 記録の4択を1度見る。当たれば A も攻撃も送らない（_ZA_story_battle_step_end_picture_guard）
+        end_guard = getattr(self, "_ZA_story_battle_step_end_picture_guard", None)
+        if callable(end_guard):
+            guarded = end_guard(battle_flow_key, state, noprg_ret, sleeptime)
+            if guarded is not None:
+                return guarded
         # 対人戦の負け→やり直しを全体で確かめる（2026-11-16 ユーザー指定「対人での敗戦処理を全体でまとめて」）。
         # BATTLE_DEBUG の時は、再戦する対人戦（rebattle!=0）すべてで初回だけわざと負ける。負けは文字を見ない暗転で判定する。
         generic_debug = getattr(self, "ZA_battle_debug_generic_trainer", None)
@@ -22731,33 +24401,220 @@ class ZA_story_Base(ImageProcPythonCommand):
         # 表にある左・右の広い範囲（合わせて x70〜1210・y100〜600）で見る。TOWER_82 の戻された画面で 0.917。
         # 11/16 X_LANK_MOVE12: 負けて相手の横へ戻され、手持ちが出ていない（Lv. が無い）時も同じ。Lv. を条件にしていたため
         # 戻らず、battle の中で A を押して話しかけ直し、負け続けた（1時間）。勝った後（結果を見た後）は見ない。
+        # 12/5 F122: 敗戦時黒画面ありのポケモン戦は、負けの印（黒い画面＋紺の枠・選択肢）を先に覚える。
+        # ここでは入力せず、下の選択肢・黒い会話の処理が従来どおり A で送る。
+        # BATTLE_RESPAWN（EVENT マーカー）は負けの印を見た後だけ使う（12/5 サブPC: LAST_42 で勝った後の
+        # FIELD に次の EVENT が出て負け扱いになり、LAST_41 の不進展から LAST_40_0 のリセットを繰り返した疑い）。
+        defeat_black_spec = getattr(self, "_ZA_story_pokemon_battle_defeat_black_spec", None)
+        pokemon_defeat_black = (defeat_black_spec(battle_flow_key)
+                                if callable(defeat_black_spec) else None)
+        pokemon_defeat_screen = getattr(self, "_ZA_story_pokemon_battle_defeat_screen_visible", None)
+        if (pokemon_defeat_black is not None and int(rebattle) != 0
+                and state.get("active_seen") and not state.get("result_seen")
+                and not state.get("defeat_seen")
+                and callable(pokemon_defeat_screen) and pokemon_defeat_screen()):
+            state["defeat_seen"] = True
+            note = getattr(self, "ZA_battle_outcome_note", None)
+            if callable(note):
+                note("pokemon", "defeat", "black_screen_box", key=battle_flow_key)
+        # 負けの印が無いまま「FIELD＋EVENT マーカー」（戦闘中は出ない）が続く時は、止まり続けないよう時間で抜ける。
+        # Lv. が出たままでも数える（Lv. の分岐は FIELD の計時を数え直すため、こちらで見る）。
+        # 白い会話の戦闘は 120 秒で直す前と同じ BATTLE_RESPAWN（手持ちを戻して戦闘前へ）、34 は 30 秒で勝ちの道へ。
+        pokemon_respawn_allowed = False
+        if (pokemon_defeat_black is not None and int(rebattle) != 0
+                and state.get("active_seen") and not state.get("result_seen")
+                and not state.get("defeat_seen")):
+            now_event = time.monotonic()
+            if ((self.image_check("POKEMON_ZA_EVENT_MARKER_LEFT_WIDE")
+                    or self.image_check("POKEMON_ZA_EVENT_MARKER_RIGHT_WIDE"))
+                    and self.image_check("POKEMON_ZA_NO_BATTLE_FIELD_HARD_CHECK")):
+                if (state.get("pokemon_event_field_since") is None
+                        or now_event - float(state.get("pokemon_event_field_last") or 0.0) > 2.0):
+                    state["pokemon_event_field_since"] = now_event
+                state["pokemon_event_field_last"] = now_event
+                event_field_seconds = now_event - float(state["pokemon_event_field_since"])
+                field_win = pokemon_defeat_black.get("win") == "field"
+                limit = float(self.ZA_STORY_POKEMON_BATTLE_FIELD_WIN_SECONDS if field_win
+                              else self.ZA_STORY_POKEMON_BATTLE_FIELD_RETRY_SECONDS)
+                if event_field_seconds >= limit:
+                    if field_win:
+                        win_state = pokemon_defeat_black.get("win_state") or prg_ret
+                        message = ("[POKEMON_BATTLE] {}: FIELD+EVENT {:.0f}s without defeat sign "
+                                   "-> win -> {}").format(battle_flow_key, event_field_seconds, win_state)
+                    else:
+                        message = ("[POKEMON_BATTLE] {}: FIELD+EVENT {:.0f}s without white comment nor "
+                                   "defeat sign -> BATTLE_RESPAWN").format(battle_flow_key, event_field_seconds)
+                    print(message)
+                    trace = getattr(self, "_za_trace", None)
+                    if callable(trace):
+                        trace(message)
+                    if field_win:
+                        state["result_seen"] = True
+                        # 24回目（確認役 23回目の指摘・条件143）: 上限の回数が残る1戦（上限で手持ちとみた後、戦闘の表示を見て
+                        # いない）は、FIELD だけでは勝ちと書かない（「不明」。進む先は同じ）
+                        after_limit = int(state.get("battle_step_limit_count") or 0) > 0
+                        field_reason = ("event_field_without_defeat_after_limit" if after_limit
+                                        else "event_field_without_defeat")
+                        note = getattr(self, "ZA_battle_outcome_note", None)
+                        if callable(note):
+                            note("pokemon", "unknown" if after_limit else "win", field_reason, key=battle_flow_key)
+                        self._ZA_story_battle_flow_mark(
+                            battle_flow_key, "RESULT_SEEN", field_reason)
+                        return win_state
+                    pokemon_respawn_allowed = True
+            elif (state.get("pokemon_event_field_since") is not None
+                  and now_event - float(state.get("pokemon_event_field_last") or 0.0) > 2.0):
+                state["pokemon_event_field_since"] = None
+        # （12/14 F153: after がコインを見ないままの FIELD を確かめに戻した時（after_field_check）は、負けの印が無ければ
+        #  戻された所とみなさない。勝った後の FIELD に次の相手の EVENT が映ると、戦闘前へ戻って次の相手に話しかけ、
+        #  Step と相手がずれる）
         if (state.get("active_seen") and int(rebattle) != 0 and not state.get("result_seen")
+                and (pokemon_defeat_black is None or state.get("defeat_seen")
+                     or pokemon_respawn_allowed)
+                and (state.get("defeat_seen") or not state.get("after_field_check"))
                 and (self.image_check("POKEMON_ZA_EVENT_MARKER_LEFT_WIDE")
                      or self.image_check("POKEMON_ZA_EVENT_MARKER_RIGHT_WIDE"))
                 and self.image_check("POKEMON_ZA_NO_BATTLE_FIELD_HARD_CHECK")):
             partner_out = self.image_check("POKEMON_ZA_BATTLE_ACTIVE_LEVEL")
+            # 18回目（確認役 17回目の指摘）: 1回の外れで「手持ちは出ていない」と決めない（前の戻しでしまえなかった後の1戦で
+            # 外れると、出たままの印と戻した回数を消して負けを二重に書き、3回でのゲームの戻しにも届かない）。0.3秒おきに3回まで見る
+            for _partner_look in range(2):
+                if partner_out:
+                    break
+                self.wait(0.3)
+                # 19回目（確認役 18回目の指摘）: 見直しの間に戦闘が始まった Lv を手持ちとみない（地図の判定も真の時だけ）
+                partner_out = bool(self.image_check("POKEMON_ZA_BATTLE_ACTIVE_LEVEL")
+                                   and self.image_check("POKEMON_ZA_NO_BATTLE_FIELD_HARD_CHECK"))
             message = ("[BATTLE_RESPAWN] {}: EVENT marker on FIELD after the battle (partner_out={}) "
                        "-> retry from before").format(battle_flow_key, partner_out)
             print(message)
             trace = getattr(self, "_za_trace", None)
             if callable(trace):
                 trace(message)
+            partner_still_out = False
+            presses = 0
             if partner_out:
                 self.etc_sendCommand("Lbutton_down")
                 self.wait(1.0)
+                # 12/15 F153（16回目。確認役 15回目の指摘）: 1回押して1秒待つだけで、しまえたかを見ていなかった。しまえない
+                # まま戦闘前へ戻すと、見張らない戦闘（ユカリの連戦・アブソル・最終章）は戦闘前がその Lv を新しい1戦にして
+                # 同じ負けを書き重ね、会話の要る戦闘前では別の相手との戦闘にする。押した後4秒まで0.5秒おきに Lv を見て、
+                # 消えなければもう一度押す（続けて押すと出し直すおそれがあるので4秒おき・最大3回）。結果は記録に残す
+                presses = 1
+                pressed_at = time.monotonic()
+                # 17回目（確認役 16回目の指摘・問題4）: しまえたとするのは Lv が1.5秒続けて消えた時だけにする（Lv・地図の
+                # 判定のどちらかが1回外れただけで「しまえた」として、出たままの印と戻した回数を消していた。見張らない戦闘は
+                # 次の往復でまた負けを書き、回数も0から数え直して3回に届かなかった）。地図の判定はここでは見ない
+                gone_since = None
+                while True:
+                    now_check = time.monotonic()
+                    if not self.image_check("POKEMON_ZA_BATTLE_ACTIVE_LEVEL"):
+                        if gone_since is None:
+                            gone_since = now_check
+                        if now_check - gone_since >= 1.5:
+                            break
+                        self.wait(0.5)
+                        continue
+                    gone_since = None
+                    if now_check - pressed_at < 4.0:
+                        self.wait(0.5)
+                        continue
+                    if presses >= 3:
+                        partner_still_out = True
+                        break
+                    self.etc_sendCommand("Lbutton_down")
+                    presses += 1
+                    pressed_at = time.monotonic()
+                    self.wait(1.0)
+                message = "[BATTLE_RESPAWN] {}: partner {} after {} down press(es)".format(
+                    battle_flow_key, "still out" if partner_still_out else "put back", presses)
+                print(message)
+                if callable(trace):
+                    trace(message)
+            # 12/15 F153（15回目。確認役 14回目の指摘）: 戦闘前の見張りが打ち切った（手持ちがしまえないまま Lv を戦闘の
+            # 始まりにした）後で、戦闘の表示も負けの印も見ていない1戦は、フィールドで手持ちを出したまま。負けと書かずに
+            # 戦闘前へ戻す（同じ負けを書き重ねない。わざと負けも済んだことにしない）。
+            # 16回目（確認役 15回目の指摘）: 目的地の印に着いた時に手持ちが出ていた時だけにする（打ち切りの印が本当の1戦へ
+            # 持ち越され、手持ちの出ていない本当の負けを書かない・わざと負けが済まない、を防ぐ）。前の戻しで手持ちが
+            # しまえなかった後の1戦（見張らない戦闘は、戦闘前がその Lv を新しい1戦にする）も同じに扱う
+            watch_gave_up = bool(state.get("partner_watch_gave_up"))
+            # 22回目（確認役 21回目の指摘・条件136）: 会話の前に始まった戦闘（stray）で、本当の戦闘の表示を一度も見ていない1戦も
+            # 同じ（見張らない戦闘の戦闘前は、出たままの手持ちの Lv を stray の始まりにする）
+            stray_battle = bool(state.get("stray_return"))
+            stray_no_battle = bool(stray_battle and not state.get("stray_battle_seen"))
+            gave_up_partner = bool(
+                partner_out and (watch_gave_up or state.get("partner_out_at_respawn") or stray_no_battle)
+                and not state.get("defeat_seen") and not state.get("battle_display_seen"))
+            if gave_up_partner:
+                message = ("[BATTLE_RESPAWN] {}: partner out on FIELD after {} "
+                           "(no battle display, no defeat sign) -> back to before, not a defeat").format(
+                               battle_flow_key, "the watch gave up" if watch_gave_up
+                               else ("the last return with the partner out" if state.get("partner_out_at_respawn")
+                                     else "a stray battle without the battle display"))
+                print(message)
+                if callable(trace):
+                    trace(message)
+            else:
+                # 本当の1戦の後（負けの印・戦闘の表示を見た・手持ちは出ていない）は、打ち切りを次の入り直しへ持ち越さない
+                state.pop("partner_watch_gave_up", None)
+            # 16回目（確認役 15回目の指摘）: 手持ちがしまえないまま戻した回数を数える（打ち切った後の往復に上限が
+            # 無かった）。続けて ZA_STORY_PARTNER_STUCK_RETURN_LIMIT 回（3回）しまえなければ、この戦闘で1回だけゲームを
+            # 戻し（手持ちは必ずしまわれる）戦闘前から始め直す。戻した後もまたしまえない時は記録だけ残し、従来どおり戻す
+            if partner_still_out:
+                state["partner_out_at_respawn"] = True
+                stuck_returns = (int(state.get("partner_stuck_returns") or 0) + 1) if gave_up_partner else 1
+                state["partner_stuck_returns"] = stuck_returns
+                # 20回目（確認役 19回目の指摘）: 戻した後に送った会話だけを「会話の後の本当の1戦」に数える
+                state["comment_closed_before_battle"] = False
+            else:
+                stuck_returns = 0
+                for name in ("partner_out_at_respawn", "partner_stuck_returns"):
+                    state.pop(name, None)
             debug_states = getattr(self, "_za_battle_debug_states", None)
             debug_completed = getattr(self, "_za_battle_debug_completed", None)
-            if isinstance(debug_states, dict) and str(battle_flow_key) in debug_states:
+            # 22回目（確認役 21回目の指摘・条件136）: 会話の前に始まった別の相手との戦闘（stray）の負けでは、この戦闘のわざと負けを
+            # 済んだことにしない（目当ての相手との1戦でわざと負ける。あきらめの240秒も目当ての1戦から数え直す）
+            if (not gave_up_partner and not stray_battle and isinstance(debug_states, dict)
+                    and str(battle_flow_key) in debug_states):
                 debug_states[str(battle_flow_key)]["completed"] = True   # わざと負けは済んだ（負けて戻された）
-            if isinstance(debug_completed, set) and battle_debug_defeat:
+            if not gave_up_partner and not stray_battle and isinstance(debug_completed, set) and battle_debug_defeat:
                 debug_completed.add(str(battle_flow_key))
-            state["defeat_seen"] = True
+            if stray_battle and isinstance(debug_states, dict) and isinstance(
+                    debug_states.get(str(battle_flow_key)), dict):
+                debug_states[str(battle_flow_key)].pop("started_at", None)
+            state["defeat_seen"] = not gave_up_partner
             state["active_seen"] = False
             state["result_seen"] = False
             state["field_result_count"] = 0
             state["field_result_since"] = None
+            if stuck_returns >= max(1, int(getattr(self, "ZA_STORY_PARTNER_STUCK_RETURN_LIMIT", 3))):
+                reset_keys = getattr(self, "_za_partner_stuck_reset_keys", None)
+                if not isinstance(reset_keys, set):
+                    reset_keys = self._za_partner_stuck_reset_keys = set()
+                if str(battle_flow_key) not in reset_keys:
+                    reset_keys.add(str(battle_flow_key))
+                    for name in ("partner_out_at_respawn", "partner_stuck_returns", "partner_watch_gave_up"):
+                        state.pop(name, None)
+                    message = ("[BATTLE_RESPAWN] {}: partner still out after {} returns "
+                               "-> game reset (once for this battle), then back to before").format(
+                                   battle_flow_key, stuck_returns)
+                    print(message)
+                    if callable(trace):
+                        trace(message)
+                    self._za_reset_debug_next_game_reset_site = "{}:partner_stuck".format(battle_flow_key)
+                    self.ZA_gamereset()
+                elif not state.get("partner_stuck_noted"):
+                    state["partner_stuck_noted"] = True
+                    message = ("[BATTLE_RESPAWN] {}: partner still out after {} returns, the game was already "
+                               "reset once for this battle -> back to before as before").format(
+                                   battle_flow_key, stuck_returns)
+                    print(message)
+                    if callable(trace):
+                        trace(message)
             self._ZA_story_battle_flow_mark(
-                battle_flow_key, "RETRY_ENTRY", "event_marker_after_defeat")
+                battle_flow_key, "RETRY_ENTRY", "event_marker_after_defeat"
+                if not gave_up_partner else ("partner_out_after_watch_gave_up" if watch_gave_up
+                                             else "partner_out_after_respawn"))
             return bkprg_ret
         # Lv.消失中は攻撃関数へ入れないため、復帰の連続確認を入口でも行う。
         # 認識済みUI・通常攻撃・FIELDで早期returnした周回は必ず途切れさせる。
@@ -22775,8 +24632,10 @@ class ZA_story_Base(ImageProcPythonCommand):
         # 視点を回して負けた（20:21〜20:34 に4回）。戦闘が始まった後に場へポケモンがいない（Lv なし・FIELD の手持ちの欄に ▲）
         # 時は、一番左（FIELD1）に合わせて上入力する。勝ちの判定が漏れて勝った後のフィールドで出し続けないよう、3分で3回まで。
         # 対人とポケモンを分けるのは勝利チェックの漏れがなくなってから（ユーザー指定）。
+        # （12/14 F153: 負けの暗転を見た後は場に出すポケモンがいない＝戦闘は終わった。戻された FIELD で上入力しない）
         if (str(battle_flow_key) in getattr(self, "ZA_YUKARI_SEND_LEFT_KEYS", ())
                 and state.get("active_seen") and not state.get("result_seen")
+                and not state.get("defeat_seen")
                 and not active_level_visible and hard_field_visible
                 and self.image_check("POKEMON_ZA_FIELD_W")
                 and not any(self.image_check(picture) for picture in (
@@ -22807,6 +24666,75 @@ class ZA_story_Base(ImageProcPythonCommand):
                     trace(message)
                 self.wait(1.0)
                 return noprg_ret
+        # 12/15 F153: 相手がポケモンの戦闘で、場のポケモンがやられた後に次を出さず、主人公がやられるまで待ち続けた
+        # （主画面 TOWER_72 でっけえホルビー 02:42〜02:47 に3回。Lv が消え、手持ちの欄の▲（FIELD_W）と逃げるの印が出た
+        # まま、56秒ボタンを1つも押さなかった。手持ちは5匹とも元気）。対人戦は次を選ぶ画面（SELECT）が出るので A で出せるが、
+        # 相手がポケモンの戦闘は出ない（ユカリの連戦の F018 と同じ）。表の戦闘だけ、選ばれている枠（次の元気なポケモンに
+        # 自動で合う）を上入力で出す。技の演出で一瞬 Lv が消えた時は押さないよう、1秒続いてから押す。
+        if str(battle_flow_key) in (getattr(self, "ZA_STORY_SEND_NEXT_PARTNER_KEYS", ()) or ()):
+            send_next_debug_pending = (
+                bool(getattr(self, "BATTLE_DEBUG", False))
+                and (bool(black_comment_is_defeat) or bool(battle_debug_defeat))
+                and str(battle_flow_key) not in (getattr(self, "_za_battle_debug_completed", ()) or ())
+                and not state.get("stray_return"))   # 23回目: stray はわざと負けを使わない（普通に戦う）
+            # 12/15 確認役: 戦闘の表示が無いフィールド（勝ちの会話を取りこぼして手持ちがしまわれた所など）では押さない
+            # （押すと手持ちが出て Lv が見え続ける）。実機の場にいない間は逃げるの印が出ていた（02:47 録画）。
+            # 選択肢・HELP・X メニューの間も押さない（上で選ぶ所が動く）。
+            if (state.get("active_seen") and not state.get("result_seen")
+                    and not state.get("defeat_seen") and not send_next_debug_pending
+                    and not active_level_visible and not hard_field_visible
+                    and self.image_check("POKEMON_ZA_FIELD_W")
+                    and (self.image_check("POKEMON_ZA_ESCAPE")
+                         or self.image_check("POKEMON_ZA_BATTLE_BALL_CHECK"))
+                    and not any(self.image_check(picture) for picture in (
+                        "POKEMON_ZA_TEXT_WHITE_COMMENT", "POKEMON_ZA_TEXT_BLACK_COMMENT",
+                        "POKEMON_ZA_TEXT_GREEN_COMMENT", "POKEMON_ZA_COMMENT_MARKER",
+                        "POKEMON_ZA_1_SELECT", "POKEMON_ZA_2_SELECT", "POKEMON_ZA_3_SELECT",
+                        "POKEMON_ZA_4_SELECT", "POKEMON_ZA_HELP_MARKER", "POKEMON_ZA_X_MENU_OPEN"))):
+                now = time.monotonic()
+                attempt = (getattr(self, "_za_battle_outcome_attempts", None) or {}).get(
+                    str(battle_flow_key), 0)
+                if state.get("send_next_attempt") != attempt:
+                    # 1戦ごとに数え直す
+                    state["send_next_attempt"] = attempt
+                    state["send_next_count"] = 0
+                    state["send_next_total"] = 0
+                    state["send_next_at"] = 0.0
+                send_next_max = int(getattr(self, "ZA_STORY_SEND_NEXT_PARTNER_MAX", 12))
+                send_next_total_max = int(getattr(self, "ZA_STORY_SEND_NEXT_PARTNER_TOTAL_MAX", 36))
+                since = state.get("send_next_since")
+                if since is None:
+                    state["send_next_since"] = now
+                elif (now - float(since) >= 1.0
+                      and now - float(state.get("send_next_at") or 0.0) >= 3.0
+                      and state.get("send_next_count", 0) < send_next_max
+                      and state.get("send_next_total", 0) < send_next_total_max):
+                    state["send_next_count"] = state.get("send_next_count", 0) + 1
+                    state["send_next_total"] = state.get("send_next_total", 0) + 1
+                    state["send_next_at"] = now
+                    for method_name in ("ZA_MOVE_SEE", "ZA_ZL_ACTION"):
+                        release = getattr(self, method_name, None)
+                        if callable(release):
+                            release("END")
+                    if state["send_next_count"] >= 3:
+                        # 2回出しても戻らない時は、選ばれている枠がやられたポケモンのままのこともあるので右へ1つ動かす
+                        self.etc_sendCommand("Lbutton_right")
+                        self.wait(0.5)
+                    self.etc_sendCommand("Lbutton_up")
+                    message = "[SEND_NEXT_PARTNER] {}: no partner on the field (FIELD_W) -> up ({}/{}, {} in this battle)".format(
+                        battle_flow_key, state["send_next_count"], send_next_max, state["send_next_total"])
+                    print(message)
+                    trace = getattr(self, "_za_trace", None)
+                    if callable(trace):
+                        trace(message)
+                    self.wait(1.0)
+                    return noprg_ret
+            else:
+                state.pop("send_next_since", None)
+                if active_level_visible:
+                    # 12/15 確認役: 次が出た（Lv が戻った）ので数え直す。1戦の通しで数えると、3匹目以降が倒れた時に
+                    # 最初から右へ動かし、元気な枠に合っていた選択をずらしてしまう（主画面 03:22〜03:24 は 3〜6 回目が右＋上）
+                    state["send_next_count"] = 0
         observer = getattr(self, "_ZA_story_battle_screen_observe", None)
         screen_state = (observer(
             battle_flow_key, active_level_visible=active_level_visible,
@@ -22824,12 +24752,28 @@ class ZA_story_Base(ImageProcPythonCommand):
         debug_completed = getattr(self, "_za_battle_debug_completed", ()) or ()
         debug_pending = (bool(getattr(self, "BATTLE_DEBUG", False))
             and (bool(black_comment_is_defeat) or bool(battle_debug_defeat))
-            and str(battle_flow_key) not in debug_completed)
+            and str(battle_flow_key) not in debug_completed
+            # 23回目（確認役 22回目の指摘・問題2）: 会話の前に始まった別の相手との戦闘（stray）は、わざと負けの1戦にしない
+            # （ロックオンを外さず普通に戦う。守りも働かない）
+            and not state.get("stray_return"))
         if debug_pending:
             for method_name in ("ZA_MOVE_SEE", "ZA_ZL_ACTION"):
                 release = getattr(self, method_name, None)
                 if callable(release):
                     release("END")
+
+        # 12/15 F153（12回目。確認役 11回目の指摘）: わざと負け（BATTLE_DEBUG）の1戦は、下の守りが Lv を見るたびに L を押して
+        # 返るので、Lv の分岐の「この戦闘で戦闘の表示を見た」印（battle_display_seen）に届かない。印が無いと、負けた後に
+        # 手持ちが出たままのフィールドを「表示の出ない戦闘」とみて扱いを誤る。守りより先にここで付ける
+        if (getattr(self, "BATTLE_DEBUG", False) and active_level_visible and not hard_field_visible
+                and not state.get("battle_display_seen") and not state.get("defeat_seen")
+                and not state.get("stray_return")
+                and (self.image_check("POKEMON_ZA_ESCAPE")
+                     or self.image_check("POKEMON_ZA_BATTLE_BALL_CHECK"))):
+            state["battle_display_seen"] = True
+            clear_mark = getattr(self, "_ZA_story_partner_mark_clear_on_real_battle", None)
+            if callable(clear_mark):
+                clear_mark(battle_flow_key, state, "battle display")   # 19回目: 本当の戦闘の表示
 
         battle_debug_guard = getattr(
             self, "_ZA_story_battle_debug_hold_for_defeat", None)
@@ -22863,6 +24807,10 @@ class ZA_story_Base(ImageProcPythonCommand):
             return bkprg_ret
 
         if self.image_check("POKEMON_ZA_HELP_MARKER"):
+            # 36回目（確認役 35回目の指摘・問題8・条件212）: 戦闘の Step が HELP・選択肢・X メニューを扱った回は、案C の時計（結果の
+            # 候補のまま FIELD だけの秒）を消す（間が20秒より短いと、その間も FIELD だけの時間に数えていた）
+            state.pop("candidate_field_since", None)
+            state.pop("candidate_field_last", None)
             self.pressRep(
                 Button.A, repeat=1, duration=0.15,
                 wait=0.5, interval=0.1)
@@ -22885,18 +24833,141 @@ class ZA_story_Base(ImageProcPythonCommand):
                       "POKEMON_ZA_2_SELECT", "POKEMON_ZA_3_SELECT"))
                   and self.image_check(picture))
         ), None)
+        # 38回目（確認役 37回目の指摘・条件216・226。相談の結果）: 4択の1番目では 3_SELECT も当たる（クリア回の CANARI_39 の入口の画面で
+        # 4_SELECT 0.994・3_SELECT 0.762）。1〜3択の見本が当たった時も4択の見本を見て、当たれば4択として扱う（1〜4の順で最初に当たった
+        # 見本を使うと、戻しの記録の4択の止めへ入らず、37回目は戻した直後の1戦で本物の4択の前に何も送らないまま止まり得た）。
+        # 4択として扱っても、下の分かれは今までどおり（戻しの記録・見張り・目当ての戦闘の後の4択の無い1戦は A）
+        if (selection_picture is not None and selection_picture != "POKEMON_ZA_4_SELECT"
+                and not active_level_visible and not hard_field_visible
+                and self.image_check("POKEMON_ZA_4_SELECT")):
+            selection_picture = "POKEMON_ZA_4_SELECT"
         if (selection_picture is not None
                 and not active_level_visible
                 and not hard_field_visible):
             # SELECTはFIELDでも戦闘Lv.表示中でもない画面だけ採用する。
             # KARASUBA_40等で戦闘HUDを2_SELECTと誤検知してもAを押さない。
+            state.pop("candidate_field_since", None)   # 36回目（条件212）: 案C の時計を消す
+            state.pop("candidate_field_last", None)
+            # 36回目（確認役 35回目の指摘・問題4・条件209。相談の結果）: 戻した直後の1戦の記録の4択の見張りがある間は、その4択の見本と、
+            # この1戦で4択を一度でも見た後の1〜3択の見本に A を押さない（見張りの4択の見方が1回外れた回に、ここで本物の4択に A を押して
+            # 1番目を選ばない。4択の画面で選択の位置が動くと1〜3択の見本が当たる）。この回は何も送らず、次の回に見張りが見直す（見張りは
+            # 最初に当たってから600秒で終わる）
+            end_guard_now = state.get("back_end_guard")
+            guard_pictures = (tuple(end_guard_now.get("pictures") or ())
+                              if isinstance(end_guard_now, dict) else ())
+            # 37回目（確認役 36回目の指摘・条件216）: CANARI_39 から戻した直後で、見張りがまだ無い（戦闘の Lv を見ていない）1戦も、
+            # 戻しの記録の4択の見本には A を押さない
+            watch_now = (getattr(self, "_za_story_battle_return_watch", None) or {}).get(str(battle_flow_key))
+            watch_pictures = (tuple(watch_now.get("end_pictures") or ())
+                              if isinstance(watch_now, dict) else ())
+            choice_pictures = guard_pictures + watch_pictures
+            # 37回目（確認役 36回目の指摘・条件213）: 負けの後の選択肢（その場の再戦の確認）は今までどおり A（下の再戦の印を付ける）
+            rematch_choice = bool(state.get("defeat_seen") and int(rebattle) != 0)
+            # 37回目: 4択を待つ1戦（この1戦で4択を一度見た後の見張りの間・戻しの記録だけがある間）は、1〜3択の見本も下で確かめる
+            expect_choice = bool(watch_pictures) or (isinstance(end_guard_now, dict)
+                                                     and state.get("back_end_guard_since") is not None)
+            # 38回目（確認役 37回目の指摘・条件226。相談の結果）: 戻しの記録も見張りも無い1戦（初回の CANARI_37 で勝ちを取りこぼした時
+            # など）でも、目当ての戦闘の後にだけ出る4択（ZA_STORY_BATTLE_STEP_TARGET_ONLY_STOPS）は A で選ばない。戦闘前と同じ決め方
+            # （_ZA_story_battle_before_end_picture_decide。0.4秒あけて2回続けて当たる・1回だけが5回続く）で4択とみて、戦闘中の表示
+            # （逃げるの印・相手のボールの列）も見えなければ、結果を見たことにして after（CANARI_38。4択で止まり CANARI_39 へ渡す。勝ち
+            # 負けは after が今までどおり書く）へ渡す。決まらない回・表示が見える回は何も送らない（次の回に見直す）
+            stop_pictures = tuple((getattr(self, "ZA_STORY_BATTLE_STEP_TARGET_ONLY_STOPS", None) or {}).get(
+                str(battle_flow_key)) or ())
+            if selection_picture in stop_pictures and not watch_pictures and not isinstance(end_guard_now, dict):
+                decide_stop = getattr(self, "_ZA_story_battle_before_end_picture_decide", None)
+                stop_decision = (decide_stop(battle_flow_key, selection_picture, hard_field_visible, first_hit=True)
+                                 if callable(decide_stop) else "")
+                if stop_decision == "end" and self._ZA_story_battle_display_absent():
+                    message = ("[BATTLE_FLOW] {}: {} (shown only after the target battle) in the battle step without "
+                               "a return record -> {} (no A here)").format(battle_flow_key, selection_picture, prg_ret)
+                    print(message)
+                    trace = getattr(self, "_za_trace", None)
+                    if callable(trace):
+                        trace(message)
+                    self._ZA_story_end_picture_evidence(battle_flow_key, selection_picture, "battle_step")
+                    for counts_name in ("_za_story_end_picture_with_level", "_za_story_end_picture_once"):
+                        counts = getattr(self, counts_name, None)
+                        if isinstance(counts, dict):
+                            counts.pop(str(battle_flow_key), None)
+                    state["result_seen"] = True
+                    self._ZA_story_battle_flow_mark(
+                        battle_flow_key, "RESULT_SEEN", "target_only_end_picture_in_battle_step")
+                    return prg_ret
+                # 39回目（確認役 38回目の指摘・条件232）: 決まらない回（"wait"）だけでなく、決め方が空を返した回（決める間に
+                # 戦闘の Lv が映った・1回だけが5回続いた後に Lv が映った）と、戦闘中の表示が見える回も、この4択に A を押さない
+                # （38回目は空の回に下の A へ進んだ。次の回に見直す）
+                self.wait(max(0.1, sleeptime))
+                return noprg_ret
+            if (not state.get("result_seen") and not rematch_choice
+                    and (selection_picture in choice_pictures or expect_choice)):
+                if selection_picture in watch_pictures and not isinstance(end_guard_now, dict):
+                    # 37回目（確認役 36回目の指摘・条件216）: 戻しの記録だけがある（戦闘の Lv をまだ見ていない）1戦で記録の4択が当たったら、
+                    # 戦闘前と同じ決め方（_ZA_story_battle_before_end_picture_decide。0.4秒あけて2回続けて当たる・1回だけが5回続く。Lv が
+                    # 映る間は4択とみない）で4択とみて、戦闘中の表示（逃げるの印・相手のボールの列）も続けて見えなければ、A を押さず
+                    # 戻しの記録の進む先（CANARI_39。そこで4番目を選ぶ）へ渡す（見張りの渡し方と同じく不明と書く）。A を押さないだけでは、
+                    # 戻しの記録の600秒は戦闘前でしか見ないので、本物の4択の前で何も送らないまま止まる
+                    decide_end = getattr(self, "_ZA_story_battle_before_end_picture_decide", None)
+                    decision = (decide_end(battle_flow_key, selection_picture, hard_field_visible, first_hit=True)
+                                if callable(decide_end) else "")
+                    if decision == "end" and self._ZA_story_battle_display_absent() and watch_now.get("next"):
+                        next_ret = watch_now["next"]
+                        message = ("[BATTLE_FLOW] {}: {} (shown only after the target battle) in the battle step after going back, "
+                                   "before the battle level was seen -> {} (no A here)").format(
+                                       battle_flow_key, selection_picture, next_ret)
+                        print(message)
+                        trace = getattr(self, "_za_trace", None)
+                        if callable(trace):
+                            trace(message)
+                        note = getattr(self, "ZA_battle_outcome_note", None)
+                        if callable(note):
+                            note(None, "unknown", "target_only_end_picture_in_battle_step_no_level", key=battle_flow_key)
+                        self._ZA_story_end_picture_evidence(
+                            battle_flow_key, selection_picture, "battle_step_no_level")   # 38回目（条件223）
+                        for counts_name in ("_za_story_end_picture_with_level", "_za_story_end_picture_once"):
+                            counts = getattr(self, counts_name, None)
+                            if isinstance(counts, dict):
+                                counts.pop(str(battle_flow_key), None)
+                        self._ZA_story_battle_return_watch_stop(battle_flow_key)
+                        self._ZA_story_battle_flow_reset(battle_flow_key, "end_picture_in_battle_step")
+                        return next_ret
+                probe = "choice"
+                if selection_picture not in choice_pictures:
+                    # 37回目（確認役 36回目の指摘・条件213・215。相談の結果）: この1戦で4択を一度見た後の1〜3択の見本は、カーソルの動いた
+                    # 4択かを、選ばずに確かめる（十字の上で1番目へ寄せて4択の見本を見る。_ZA_story_choice_up_probe）。4択でなければ
+                    # 下の今までどおりの A（本物の1〜3択で止まり続けない。36回目は何も送らないまま終わりが無かった）
+                    probe_up = getattr(self, "_ZA_story_choice_up_probe", None)
+                    probe = probe_up(battle_flow_key, "battle_step") if callable(probe_up) else "no"
+                if probe != "no":
+                    if not state.get("back_end_select_noted"):
+                        state["back_end_select_noted"] = True
+                        message = ("[BATTLE_SELECT] {}: {} while the choice guard is on ({}) -> no A this time "
+                                   "(the guard looks again)").format(battle_flow_key, selection_picture, probe)
+                        print(message)
+                        trace = getattr(self, "_za_trace", None)
+                        if callable(trace):
+                            trace(message)
+                    self.wait(max(0.1, sleeptime))
+                    return noprg_ret
             print(
                 f"[BATTLE_SELECT] {selection_picture} detected -> press A")
+            if state.get("defeat_seen") and int(rebattle) != 0:
+                # 12/15 F153 確認役: 負けの後の選択肢（ランクアップ戦の「戦うかどうか」など）を A で通した。この後に戦闘の
+                # 表示が出たら、その場の再戦として新しい1戦にする（選択肢を通らずに始まった戦闘＝戻されたフィールドの野生の
+                # ポケモンなどは再戦にしない）
+                if not state.get("rematch_choice_after_defeat"):
+                    message = "[BATTLE_SELECT] {}: {} after the defeat -> A (rematch choice)".format(
+                        battle_flow_key, selection_picture)
+                    trace = getattr(self, "_za_trace", None)
+                    if callable(trace):
+                        trace(message)
+                state["rematch_choice_after_defeat"] = True
             self.pressRep(
                 Button.A, repeat=1, duration=0.15,
                 wait=0.5, interval=0.1)
             return noprg_ret
         if self.image_check("POKEMON_ZA_X_MENU_OPEN"):
+            state.pop("candidate_field_since", None)   # 36回目（条件212）: 案C の時計を消す
+            state.pop("candidate_field_last", None)
             for method_name in ("ZA_MOVE_SEE", "ZA_ZL_ACTION"):
                 release = getattr(self, method_name, None)
                 if callable(release):
@@ -22922,6 +24993,26 @@ class ZA_story_Base(ImageProcPythonCommand):
                               wait=0.5, interval=0.1)
                 return noprg_ret
 
+        # 22回目（確認役 21回目の指摘・条件136）: 会話の前に始まった戦闘（stray）で、本当の戦闘の表示（地図の判定は偽）を見たかを
+        # 覚える。見ないまま目的地の印で手持ちが出ていたら、出たままの手持ちの Lv を戦闘の始まりにしたもので、負けと書かない
+        # （わざと負けの1戦は下の守りが先に返るので、守りより先にここで付ける）
+        # 23回目（確認役 22回目の指摘・小さな穴）: この印も1コマで付けない（0.3秒おきに3回見て2回以上。条件104 と同じ）
+        steady_of = getattr(self, "_ZA_story_battle_display_steady", None)
+        if (state.get("stray_return") and not state.get("stray_battle_seen") and active_level_visible
+                and not hard_field_visible
+                and (steady_of() if callable(steady_of)
+                     else (self.image_check("POKEMON_ZA_ESCAPE")
+                           or self.image_check("POKEMON_ZA_BATTLE_BALL_CHECK")))):
+            state["stray_battle_seen"] = True
+        # 22回目（確認役 21回目の指摘・問題B）: わざと負けの1戦は、下の守りが Lv を見るたびに L を押して返るので、攻撃の手前の
+        # 上限に届かない（GURI_115 など240秒のあきらめの無い戦闘は、手持ちが出たままだと上限なく L を押し続ける）。守りに
+        # 渡す前にも上限を見る
+        if debug_pending and active_level_visible:
+            field_partner_limit = getattr(self, "_ZA_story_battle_step_partner_field_limit", None)
+            if callable(field_partner_limit):
+                limit_return = field_partner_limit(battle_flow_key, state, hard_field_visible, prg_ret)
+                if limit_return is not None:
+                    return limit_return
         # HELP／選択肢／Xメニューを処理した後、攻撃呼出し直前で置換する。
         if ((screen_state is None or active_level_visible)
                 and callable(battle_debug_guard)
@@ -22956,12 +25047,220 @@ class ZA_story_Base(ImageProcPythonCommand):
             active_level_visible = True
 
         if active_level_visible:
+            # 12/15 F153 確認役（9回目・10回目）: 負けの印がある時の Lv は3通りに分ける。
+            # - 負けの後の選択肢を A で通した後に、戦闘の表示（逃げるの印か相手のボールの列）が出た: その場の再戦（ランクアップ
+            #   戦の「もういちど挑戦しよう」→「戦うかどうか」→ 戦うよ。副画面 X_LANK_MOVE12）。負けの印を消して新しい1戦にする。
+            #   消さないと、再戦の結果を記録せず、再戦で勝ってもコインを勝ちにしない。
+            # - 選択肢を通らずに戦闘の表示が出た（戻されたフィールドで野生のポケモン・夜のトレーナーとの戦闘が始まった等）:
+            #   負けの印を残し、新しい1戦にしない（その後のコイン・会話で先へ進まない）。戦闘は従来どおり攻撃して終わらせる。
+            # - 戦闘の表示が無い（負けた後に手持ちが出たままのフィールドへ戻された。主画面 TOWER_82 03:35 の録画は Lv だけで
+            #   逃げるの印なし）: 新しい1戦にせず（同じ負けを2回書かない・先頭を覚え直さない）、攻撃もしない（近くの野生の
+            #   ポケモンとの戦闘を始めない）。十字の下で手持ちをしまい、Lv の無い FIELD の続き・目的地の印で戦闘前へ戻す。
+            #   しまえないまま決めた秒を過ぎたら戦闘前へ戻す。
+            # 12/15 F153（11回目・12回目。確認役 10回目・11回目の指摘）: この戦闘で戦闘の表示（逃げるの印か相手のボールの列）を
+            # 見たかを覚える（battle_display_seen）。表示の出ない戦闘（1_STORY_SECOND_BATTLE・THIRD_BATTLE・アブソル。今回の
+            # 通しの動画で戦闘中も0%）は表示で再戦と手持ちを見分けられないので、負けの後の選択肢を A で通した時だけ Lv を
+            # その場の再戦にし、それ以外は手持ちが出たままのフィールドとして扱う（十字の下・決めた秒で戦闘前へ）。11回目は
+            # 表示の出ない戦闘の Lv をすべて再戦にしたため、アブソル戦（MOVE19 の after で負け→MOVE18）で戻されたフィールドの
+            # 手持ちを再戦にして負けの印を消し、時間の上限の無い待ち・入口アイコンでの勝ちになりえた。選択肢なしで再戦が
+            # 始まる戦闘があれば、決めた秒の後に戦闘前から戦い直す（攻撃が遅れるだけで止まらない）。
+            keep_defeat_sign = False
+            trace = getattr(self, "_za_trace", None)
+            battle_screen_visible = None
+            if not state.get("battle_display_seen") or (state.get("defeat_seen") and int(rebattle) != 0):
+                battle_screen_visible = (
+                    not hard_field_visible
+                    and bool(self.image_check("POKEMON_ZA_ESCAPE")
+                             or self.image_check("POKEMON_ZA_BATTLE_BALL_CHECK")))
+                if battle_screen_visible and not state.get("defeat_seen") and not state.get("stray_return"):
+                    # 12/15 F153（13回目。確認役 12回目の指摘）: 負けの印がある間（負けの後に始まった別の相手・野生との
+                    # 戦闘）の表示では付けない。付けると、表示の出ない戦闘のその後の本当の再戦を再戦と認めなくなる
+                    # （14回目: 会話を送る前に始まった別の相手との戦闘（stray）の表示でも付けない）
+                    state["battle_display_seen"] = True
+                    clear_mark = getattr(self, "_ZA_story_partner_mark_clear_on_real_battle", None)
+                    if callable(clear_mark):
+                        clear_mark(battle_flow_key, state, "battle display")   # 19回目: 本当の戦闘の表示
+            if state.get("defeat_seen") and int(rebattle) != 0:
+                display_battle = bool(state.get("battle_display_seen"))
+                # 14回目（確認役 13回目の指摘）: その場の再戦は、左上の地図の判定が偽の Lv だけ（戦闘中は地図の判定が真に
+                # ならない）。選択肢を A で通した後に手持ちが出たままフィールドへ置かれた Lv は、表示の出ない戦闘でも
+                # 再戦にしない（下の手持ちの扱いへ）
+                if (state.get("rematch_choice_after_defeat") and not hard_field_visible
+                        and (battle_screen_visible or not display_battle)):
+                    state.pop("defeat_seen", None)
+                    for name in ("rematch_choice_after_defeat", "defeat_partner_field_since",
+                                 "defeat_partner_field_last", "defeat_partner_down_at",
+                                 "battle_after_defeat_noted", "defeat_partner_total_since",
+                                 "defeat_partner_select_a", "defeat_partner_misread_noted",
+                                 "defeat_partner_choice_since", "defeat_partner_choice_last",
+                                 # 23回目（確認役 22回目の指摘・新しい道）: 戦闘の Step の上限の時計と、表示を見ないまま
+                                 # 続けて上限に届いた回数も、新しい1戦へ持ち越さない
+                                 "battle_partner_field_since", "battle_partner_field_last",
+                                 "battle_no_display_since", "battle_no_display_last",
+                                 "battle_step_limit_count"):
+                        state.pop(name, None)
+                    if state.get("phase") == "ACTIVE_SEEN":
+                        # 下の ACTIVE_SEEN の印は同じ印では番号を進めないので、ここで進める（前の印が ACTIVE_SEEN 以外なら
+                        # 印の付け直しで進む。確認役 10回目の指摘: 両方で進めて番号が2つ進んでいた）
+                        next_attempt = getattr(self, "ZA_battle_outcome_next_attempt", None)
+                        if callable(next_attempt):
+                            next_attempt(battle_flow_key)
+                    message = ("[BATTLE_FLOW] {}: battle screen again after the defeat (rematch in place{}) "
+                               "-> new battle").format(
+                                   battle_flow_key, "" if display_battle else ", no battle display in this battle")
+                    print(message)
+                    if callable(trace):
+                        trace(message)
+                elif battle_screen_visible:
+                    keep_defeat_sign = True
+                    state.pop("defeat_partner_field_since", None)
+                    state.pop("defeat_partner_field_last", None)
+                    state.pop("defeat_partner_total_since", None)
+                    if not state.get("battle_after_defeat_noted"):
+                        state["battle_after_defeat_noted"] = True
+                        message = ("[BATTLE_FLOW] {}: battle screen after the defeat without the rematch choice "
+                                   "-> keep the defeat sign (not a new battle)").format(battle_flow_key)
+                        print(message)
+                        if callable(trace):
+                            trace(message)
+                else:
+                    now = time.monotonic()
+                    # 12/15 F153（12回目。確認役 11回目の指摘）: 時計と決めた秒の確かめを、会話・選択肢の送りより先にする
+                    # （会話の見本が当たり続ける画面でも決めた秒で戦闘前へ戻す。10回目と同じ順）
+                    since = state.get("defeat_partner_field_since")
+                    last = state.get("defeat_partner_field_last")
+                    if since is None or last is None or now - float(last) > 3.0:
+                        since = state["defeat_partner_field_since"] = now
+                    state["defeat_partner_field_last"] = now
+                    elapsed = now - float(since)
+                    limit = float(getattr(self, "ZA_STORY_DEFEAT_PARTNER_FIELD_LIMIT", 60.0))
+                    # 12/15 F153（13回目。確認役 12回目の指摘）: 上の時計は Lv が3秒消えると数え直す（暗転の間に戻る）。
+                    # 表示の出ない戦闘で選択肢なしに本当の再戦が始まると、攻撃しないまま数え直しが続いて抜けなくなりうる
+                    # ので、負けの後にこの分岐へ入ってからの合計（数え直さない）にも上限を置く
+                    total_since = state.get("defeat_partner_total_since")
+                    if total_since is None:
+                        total_since = state["defeat_partner_total_since"] = now
+                    total_elapsed = now - float(total_since)
+                    total_limit = float(getattr(self, "ZA_STORY_DEFEAT_PARTNER_TOTAL_LIMIT", 120.0))
+                    if elapsed >= limit or total_elapsed >= total_limit:
+                        if elapsed >= limit:
+                            message = ("[BATTLE_RESPAWN] {}: partner still out on FIELD {:.0f}s after the defeat "
+                                       "-> retry from before").format(battle_flow_key, elapsed)
+                        else:
+                            message = ("[BATTLE_RESPAWN] {}: partner still out on FIELD after the defeat (in total "
+                                       "{:.0f}s, the level came back after gaps) -> retry from before").format(
+                                           battle_flow_key, total_elapsed)
+                        print(message)
+                        if callable(trace):
+                            trace(message)
+                        for name in ("defeat_partner_field_since", "defeat_partner_field_last",
+                                     "defeat_partner_down_at", "defeat_partner_total_since",
+                                     "defeat_partner_select_a", "defeat_partner_misread_noted",
+                                     "defeat_partner_choice_since", "defeat_partner_choice_last"):
+                            state.pop(name, None)
+                        state["active_seen"] = False
+                        state["result_seen"] = False
+                        state["field_result_count"] = 0
+                        state["field_result_since"] = None
+                        # 19回目（確認役 18回目の指摘。条件105・114 を両立）: 手持ちがしまえないまま戻す。出たままの印を付けて
+                        # 戻した回数を数える（見張らない戦闘は戦闘前がその Lv を新しい1戦にし、その1戦が目的地の印で戻されると、
+                        # 印が無いので負けを二重に書いていた）。印は本当の1戦が始まった時に消す
+                        # （_ZA_story_partner_mark_clear_on_real_battle。17b で外した時の心配: 印が本当の1戦まで残り、暗転を
+                        # 取りこぼした本当の負けを書かない）
+                        state["partner_out_at_respawn"] = True
+                        state["partner_stuck_returns"] = int(state.get("partner_stuck_returns") or 0) + 1
+                        # 20回目（確認役 19回目の指摘）: 戻した後に送った会話だけを「会話の後の本当の1戦」に数える
+                        state["comment_closed_before_battle"] = False
+                        self._ZA_story_battle_flow_mark(
+                            battle_flow_key, "RETRY_ENTRY", "partner_field_after_defeat")
+                        return bkprg_ret
+                    talking_picture = next((picture for picture in (
+                        "POKEMON_ZA_1_SELECT", "POKEMON_ZA_2_SELECT", "POKEMON_ZA_3_SELECT",
+                        "POKEMON_ZA_4_SELECT", "POKEMON_ZA_HELP_MARKER", "POKEMON_ZA_X_MENU_OPEN",
+                        "POKEMON_ZA_TEXT_BLACK_COMMENT", "POKEMON_ZA_TEXT_WHITE_COMMENT",
+                        "POKEMON_ZA_TEXT_GREEN_COMMENT", "POKEMON_ZA_COMMENT_MARKER")
+                        if self.image_check(picture)), None)
+                    if talking_picture is not None and hard_field_visible:
+                        # 12/15 F153（14回目。確認役 13回目の指摘）: 左上の地図・左下の Lv と同時に当たった会話・選択肢の
+                        # 見本は取り違えとして A・B を押さず、再戦の印も付けない（実機の会話・選択肢の間は Lv も地図も消える。
+                        # 12/15 の勝ち負けの動画101本で、地図・Lv と同時に当たったコマは0）。13回目は選択肢に A を押して
+                        # 再戦の印を付けたため、取り違えの後に始まった別の戦闘をその場の再戦にしえた。選択肢の見本は、本物なら
+                        # カーソルを動かさないよう、当たり続ける間は最大 ZA_STORY_PARTNER_CHOICE_HOLD 秒（6秒）待ってから
+                        # 下の十字の下へ進む（会話の見本はそのまま十字の下へ。上の決めた秒・合計の上限はこの間も効く）
+                        if talking_picture.endswith("_SELECT") or talking_picture == "POKEMON_ZA_HELP_MARKER":
+                            choice_since = state.get("defeat_partner_choice_since")
+                            choice_last = state.get("defeat_partner_choice_last")
+                            if choice_since is None or choice_last is None or now - float(choice_last) > 3.0:
+                                choice_since = state["defeat_partner_choice_since"] = now
+                            state["defeat_partner_choice_last"] = now
+                            if now - float(choice_since) < float(getattr(self, "ZA_STORY_PARTNER_CHOICE_HOLD", 6.0)):
+                                self.wait(0.3)
+                                return noprg_ret
+                        if not state.get("defeat_partner_misread_noted"):
+                            state["defeat_partner_misread_noted"] = True
+                            message = ("[BATTLE_RESPAWN] {}: {} with the map and Lv after the defeat "
+                                       "-> misread of the field, put the partner back (down)").format(
+                                           battle_flow_key, talking_picture)
+                            print(message)
+                            if callable(trace):
+                                trace(message)
+                        talking_picture = None
+                    if talking_picture is not None:
+                        # 12/15 F153（11回目。確認役 10回目の指摘）: 手持ちが出たまま出た会話・選択肢は、ここで送る（Lv の
+                        # 分岐より後ろの会話・選択肢の処理には届かず、送らないと決めた秒まで止まっていた）。選択肢は A だけ
+                        # （B・十字は押さない。負けの後の選択肢なので再戦の印を付ける）。HELP と黒い会話は A、X メニューと
+                        # 白・緑の会話は B（負けの後の会話の送り方と同じ）
+                        for method_name in ("ZA_MOVE_SEE", "ZA_ZL_ACTION"):
+                            release = getattr(self, method_name, None)
+                            if callable(release):
+                                release("END")
+                        if talking_picture.endswith("_SELECT"):
+                            if not state.get("rematch_choice_after_defeat"):
+                                message = ("[BATTLE_SELECT] {}: {} after the defeat (partner out) "
+                                           "-> A (rematch choice)").format(battle_flow_key, talking_picture)
+                                print(message)
+                                if callable(trace):
+                                    trace(message)
+                            state["rematch_choice_after_defeat"] = True
+                            button = Button.A
+                        elif talking_picture in ("POKEMON_ZA_HELP_MARKER", "POKEMON_ZA_TEXT_BLACK_COMMENT"):
+                            button = Button.A
+                        else:
+                            button = Button.B
+                        self.pressRep(button, repeat=1, duration=0.15, wait=0.5, interval=0.1)
+                        return noprg_ret
+                    if (elapsed >= 2.0
+                            and now - float(state.get("defeat_partner_down_at") or 0.0) >= 4.0):
+                        first = state.get("defeat_partner_down_at") is None
+                        state["defeat_partner_down_at"] = now
+                        for method_name in ("ZA_MOVE_SEE", "ZA_ZL_ACTION"):
+                            release = getattr(self, method_name, None)
+                            if callable(release):
+                                release("END")
+                        self.etc_sendCommand("Lbutton_down")
+                        message = ("[BATTLE_RESPAWN] {}: partner out on FIELD after the defeat "
+                                   "-> put it back (down)").format(battle_flow_key)
+                        print(message)
+                        if first and callable(trace):
+                            trace(message)
+                        self.wait(1.0)
+                    else:
+                        self.wait(0.3)
+                    return noprg_ret
+            # 21回目（確認役 20回目の指摘・条件132）: Lv＋地図の判定が真＋戦闘の表示なしが決めた秒続いたら、フィールドの手持ちを
+            # 攻撃しているとみて after へ渡す（上限なく攻撃し続けない）
+            field_partner_limit = getattr(self, "_ZA_story_battle_step_partner_field_limit", None)
+            if callable(field_partner_limit):
+                limit_return = field_partner_limit(battle_flow_key, state, hard_field_visible, prg_ret)
+                if limit_return is not None:
+                    return limit_return
             state["active_seen"] = True
             state["result_seen"] = False
             state["field_result_count"] = 0
             state["field_result_since"] = None
-            self._ZA_story_battle_flow_mark(
-                battle_flow_key, "ACTIVE_SEEN", "active_level")
+            if not keep_defeat_sign:
+                self._ZA_story_battle_flow_mark(
+                    battle_flow_key, "ACTIVE_SEEN", "active_level")
             field_w_up_handled = False
             if (noCp == 1 and battle_mode == 1
                     and self.image_check("POKEMON_ZA_FIELD_W")):
@@ -23012,10 +25311,38 @@ class ZA_story_Base(ImageProcPythonCommand):
                 return noprg_ret
             state["result_seen"] = True
             note = getattr(self, "ZA_battle_outcome_note", None)
+            # 28回目（確認役 27回目の指摘・問題2）: 会話の前に始まった戦闘（stray）の勝ちは、目当ての1戦の勝ちと見分けられるよう
+            # 「coin_stray」と書く（勝ちの動画で別の相手との戦闘と分かる。確かな勝ちの扱いはコインと同じ）
+            coin_source = "coin_stray" if state.get("stray_return") else "coin"
             if callable(note):
-                note("trainer", "win", "coin", key=battle_flow_key)
+                note("trainer", "win", coin_source, key=battle_flow_key)
             self._ZA_story_battle_flow_mark(
-                battle_flow_key, "RESULT_SEEN", "coin")
+                battle_flow_key, "RESULT_SEEN", coin_source)
+            return prg_ret
+
+        accepted = state.get("accepted_without_battle")
+        if accepted and not state["active_seen"] and state["phase"] == "RESULT_CANDIDATE":
+            # 33回目（模擬で発見）: 戦闘前が、負けた後に戦闘が始まらないまま結果を受け入れた（中継の上限・Z_83 の歩かない待ち）。
+            # 戦闘前へ戻さず、不明として after へ進む（戻すと、戦闘前は結果の候補の間は目的地へ近づかないので入力なしで止まり続け、
+            # Z_83 では負けた時からの時計で中継してゲームを戻していた）。勝ちとは書かない（after も書き直さない）
+            # 34回目（確認役 33回目の指摘・問題1。相談の結果「案1A」）: 黒い会話・会話・話しかけの印より先に見る（33回目は FIELD だけの
+            # 時に限ったので、最初の画面に話しかけの印が映ると戦闘前へ戻して印が消え、Z_83 ではすぐ中継していた）。本当の戦闘が
+            # 始まった時（戦闘の Lv）は上で ACTIVE_SEEN になり、印は消える。
+            # 34回目（ユーザー 12/15「ストーリークリア動作に影響なければいれてよい」・案C）: 戦闘前が結果の候補のまま FIELD だけを
+            # 60秒見た時の受け入れ（candidate_field_timeout）も同じ出口
+            state["result_seen"] = True
+            message = ("[BATTLE_FLOW] {}: {} after the battle entry accepted the result ({}) -> unknown, "
+                       "go on to {}").format(battle_flow_key, "FIELD" if hard_field_visible else
+                                             "screen {}".format(screen_state), accepted, prg_ret)
+            print(message)
+            trace = getattr(self, "_za_trace", None)
+            if callable(trace):
+                trace(message)
+            # 35回目（確認役 34回目の指摘・条件203）: 案C の受け入れ（candidate_field_timeout）は、結果の行（[BATTLE_OUTCOME] の source）
+            # でも中継の上限・Z_83 の受け入れと見分けられる名前にする（扱いは同じ不明）
+            self._ZA_story_battle_flow_mark(
+                battle_flow_key, "RESULT_SEEN",
+                "candidate_field_timeout" if accepted == "candidate_field_timeout" else "accepted_without_battle")
             return prg_ret
 
         if self.image_check("POKEMON_ZA_TEXT_BLACK_COMMENT"):
@@ -23026,6 +25353,42 @@ class ZA_story_Base(ImageProcPythonCommand):
                     self, "_ZA_story_battle_defeat_latched", None)
                 if callable(defeat_latch):
                     defeat_latch(battle_flow_key, state, rebattle)
+            if int(rebattle) == 0 and state.get("active_seen"):
+                # 12/14 F153（確認役の指摘）: 負けても進む戦闘の黒い会話は、戦闘の途中の物語のこともある。下の印では
+                # 候補にとどめ、負けの暗転（黒い背景＋紺の枠）の時だけここで負けと書く（入力は従来どおり下の A）
+                judge = getattr(self, "ZA_battle_judge", None)
+                note = getattr(self, "ZA_battle_outcome_note", None)
+                if callable(judge) and callable(note):
+                    try:
+                        verdict, verdict_source = judge(
+                            battle_flow_key, state, confirm_seconds=0.3)
+                    except Exception as error:   # 判定の失敗で戦闘を止めない
+                        print("[BATTLE_OUTCOME] judge failed: {}".format(error))
+                        verdict, verdict_source = (None, "")
+                    if verdict == "defeat":
+                        note(None, "defeat", verdict_source, key=battle_flow_key)
+            if (black_comment_is_defeat and rebattle != 0 and state.get("active_seen")
+                    and not state.get("defeat_seen")
+                    and str(battle_flow_key) in (
+                        getattr(self, "ZA_STORY_BATTLE_BRIGHT_BLACK_STORY_KEYS", ()) or ())
+                    and callable(getattr(self, "_ZA_story_black_comment_on_bright_background", None))
+                    and self._ZA_story_black_comment_on_bright_background(battle_flow_key, state)):
+                # 12/15 F153（確認役の3回目の指摘）: 勝った後の明るい背景の黒い会話（物語）を、戦闘の Step で先に見た
+                # （勝ちの白い会話・緑の会話を攻撃の A・B で送ってしまった）。負けにせず結果として after へ進め、after が
+                # 同じ見方で物語か負けかを決める（直す前は負けと書いて戦闘前へ戻り、TOWER_72 は 2 分後の時間切れで先へ進んでいた）
+                message = ("[BATTLE_FLOW] {}: black comment on a bright background (story after the result) "
+                           "-> after, not defeat").format(battle_flow_key)
+                print(message)
+                trace = getattr(self, "_za_trace", None)
+                if callable(trace):
+                    try:
+                        trace(message)
+                    except Exception:
+                        pass
+                state["result_seen"] = True
+                self._ZA_story_battle_flow_mark(
+                    battle_flow_key, "RESULT_SEEN", "black_comment_bright_story")
+                return prg_ret
             if black_comment_is_defeat and rebattle != 0:
                 complete_defeat = getattr(
                     self, "_ZA_story_battle_debug_complete_defeat", None)
@@ -23033,8 +25396,21 @@ class ZA_story_Base(ImageProcPythonCommand):
                     complete_defeat(
                         battle_flow_key, "black_comment_defeat",
                         picture="POKEMON_ZA_TEXT_BLACK_COMMENT")
+            black_button = Button.A
+            black_guard = state.get("back_end_guard")
+            # 38回目（確認役 37回目の指摘・条件221。相談の結果）: 戻しの記録だけがある（CANARI_39 から戻した直後で、戦闘の Lv をまだ
+            # 見ていない）1戦も、記録の4択を待つ間は A でなく B（37回目の条件217 と同じ。4択の見本がすべて外れ黒い会話の見本だけが
+            # 当たる4択の画面で、カーソルの位置の項目を選ばない）
+            black_watch = (getattr(self, "_za_story_battle_return_watch", None) or {}).get(str(battle_flow_key))
+            if not state.get("result_seen") and (
+                    (isinstance(black_guard, dict) and state.get("back_end_guard_since") is not None)
+                    or (isinstance(black_watch, dict) and black_watch.get("end_pictures"))):
+                # 37回目（確認役 36回目の指摘・条件217。相談の結果）: 記録の4択の見張りの間（この1戦で4択を一度見た後）は、黒い会話に
+                # A を押さず B で送る（4択の見本がすべて外れ黒い会話の見本だけが当たる4択の画面で、カーソルの位置の項目を A で選ばない。
+                # 黒い会話は戦闘前（_ZA_story_battle_before の black_comment）と同じく B で閉じる）
+                black_button = Button.B
             self.pressRep(
-                Button.A, repeat=1, duration=0.15,
+                black_button, repeat=1, duration=0.15,
                 wait=0.5, interval=0.1)
             if rebattle == 0:
                 # 再戦しないバトルの敗北コメントはbeforeへ戻さない。
@@ -23132,9 +25508,8 @@ class ZA_story_Base(ImageProcPythonCommand):
             reason = (
                 "result_comment_after_active"
                 if state["active_seen"] else "no_battle_result_comment")
-            note = getattr(self, "ZA_battle_outcome_note", None)
-            if callable(note):
-                note("trainer", "win", reason, key=battle_flow_key)
+            # 2026-12-14 F153: 記録は印（_ZA_story_battle_flow_mark）で行う。対人戦では戦闘の途中の会話のこともあるので
+            # 勝ちの候補にとどめ、after が FIELD・コイン・暗転で確かめる（F122 の白い会話の戦闘は勝ち）
             self._ZA_story_battle_flow_mark(
                 battle_flow_key, "RESULT_SEEN", reason)
             return prg_ret
@@ -23155,14 +25530,58 @@ class ZA_story_Base(ImageProcPythonCommand):
                 wait=0.5, interval=0.1)
             return noprg_ret
 
-        if (not (state.get("defeat_seen") and rebattle != 0)
-                and (self.image_check("POKEMON_ZA_MISSION_COMPLETE")
-                     or self.image_check("POKEMON_ZA_IN_ICON"))):
+        if not (state.get("defeat_seen") and rebattle != 0):
             # 敗戦後の復活地点（ポケセン前など）の入口アイコンは結果にしない。
-            state["result_seen"] = True
-            self._ZA_story_battle_flow_mark(
-                battle_flow_key, "RESULT_SEEN", "completion_icon")
-            return prg_ret
+            # 12/15 F153（通しで発見: 05:03 副画面 X_LANK_MOVE12）: COMPLETE の表示（ミッション達成）は確かな勝ち。見本の名前を
+            # 理由にして確かな勝ちにする（ZA_battle_outcome_strong_win）。入口アイコンは建物の近くの戦闘でも映るので従来どおり
+            # completion_icon（確かでない勝ち）。確かでないと、勝った後の「日付が変わる黒い画面＋紺の枠」を after が負けにして
+            # 戦闘前へ戻しかけた（ゲームはホテルの物語へ進んでいた）
+            mission_complete = self.image_check("POKEMON_ZA_MISSION_COMPLETE")
+            if mission_complete or self.image_check("POKEMON_ZA_IN_ICON"):
+                state["result_seen"] = True
+                # 25回目（確認役 24回目の指摘・条件143）: 上限の回数が残る1戦と、様子の無いまま戦闘前へ戻した後でまだ本当の戦闘
+                # らしい様子を見ていない1戦は、入口アイコンだけで勝ちと書かない（不明。進む先は同じ）。ミッション達成は従来どおり
+                # 26回目（確認役 25回目の指摘・相談の結果）: 様子の無いまま戦闘前へ戻した後（まだ本当の戦闘らしい様子を見ていない間）は、
+                # ミッション達成も勝ちと書かない（別のミッションの達成のこともある。不明。進む先は同じ）
+                # 27回目（確認役 26回目の指摘・条件165）: stray の戦闘の後に戦闘前へ戻した間（戻した回数なし・上限だけ）も同じ（26回目は
+                # 上限の回数・戻した回数で決める不確かさを先に見ていたので、stray の後のミッション達成を確かな勝ちと書いた）
+                icon_reason = "completion_icon"
+                unsure = getattr(self, "_ZA_story_battle_result_unsure", None)
+                back_pending = getattr(self, "_ZA_story_battle_back_pending", None)
+                if ((callable(back_pending) and back_pending(battle_flow_key, state))
+                        or (not mission_complete and callable(unsure) and unsure(battle_flow_key, state))):
+                    icon_reason = "completion_icon_after_limit"
+                elif state.get("entry_after_defeat") and rebattle != 0:
+                    # 30回目（確認役 29回目の指摘・問題4。相談の結果）: 負けた後の入り直しで、次の戦闘が始まる前に見た入口アイコン・
+                    # ミッション達成（戦闘前が上限まで近づいても戦闘が始まらず、結果の候補にした時）。負けた1戦の様子（残っている
+                    # battle_started_seen など）で勝ちと書かず不明にする（進む先は同じ。after も書き直さない）
+                    icon_reason = "completion_icon_after_defeat"
+                    message = ("[BATTLE_FLOW] {}: {} after a defeat before the rematch -> unknown, go on to {}").format(
+                        battle_flow_key,
+                        "POKEMON_ZA_MISSION_COMPLETE" if mission_complete else "POKEMON_ZA_IN_ICON", prg_ret)
+                    print(message)
+                    trace = getattr(self, "_za_trace", None)
+                    if callable(trace):
+                        trace(message)
+                elif not any(state.get(name) for name in (
+                        "battle_started_seen", "active_seen", "battle_real_seen", "battle_display_seen",
+                        "defeat_seen")):
+                    # 29回目（確認役 28回目の指摘・問題5。相談の結果）: この1戦で戦闘を一度も見ていない（戦闘前が入口アイコンを結果の
+                    # 候補にした・ゲームを戻した後にもう勝った後の建物の前から始めた）。勝ちと書かず不明にする（進む先は同じ。ゲームを
+                    # 戻した後に次へ進むのに要る）
+                    icon_reason = "completion_icon_without_battle"
+                    message = ("[BATTLE_FLOW] {}: {} without any battle in this attempt -> unknown, go on to {}").format(
+                        battle_flow_key,
+                        "POKEMON_ZA_MISSION_COMPLETE" if mission_complete else "POKEMON_ZA_IN_ICON", prg_ret)
+                    print(message)
+                    trace = getattr(self, "_za_trace", None)
+                    if callable(trace):
+                        trace(message)
+                self._ZA_story_battle_flow_mark(
+                    battle_flow_key, "RESULT_SEEN",
+                    "POKEMON_ZA_MISSION_COMPLETE" if (mission_complete and icon_reason == "completion_icon")
+                    else icon_reason)
+                return prg_ret
 
         if (hard_field_visible and screen_state == "field"
                 and not state["result_seen"]
@@ -23177,6 +25596,13 @@ class ZA_story_Base(ImageProcPythonCommand):
         if hard_field_visible:
             if not state["active_seen"]:
                 if black_comment_is_defeat:
+                    # 35回目（確認役 34回目の指摘・条件204。ユーザー 12/15「ストーリークリア動作に影響なければいれてよい」の案C）:
+                    # 結果の候補・この1戦で戦闘を見ていない・FIELD だけの時、ここは自分に留まり続け（入力なし）、戦闘前の60秒の時計が
+                    # 動かなかった（W_LANK_MOVE12・ABSOL_MOVE18。模擬で1000秒・入力0）。同じ時計（開始時刻は戦闘前と共有）を使い、
+                    # 60秒で受け入れの印を付ける（次の回に上の受け入れの分かれで不明として after へ）。結果の候補でない時は今までどおり
+                    candidate_timeout = getattr(self, "_ZA_story_battle_candidate_field_timeout", None)
+                    if callable(candidate_timeout) and candidate_timeout(battle_flow_key, state, prg_ret):
+                        return noprg_ret
                     self.wait(max(0.1, sleeptime))
                     return noprg_ret
                 if rebattle == 0:
@@ -23192,9 +25618,20 @@ class ZA_story_Base(ImageProcPythonCommand):
                 state["field_result_count"] = 1
             else:
                 state["field_result_count"] += 1
+            # 12/5 F122: 敗戦時黒画面ありのポケモン戦は、FIELD が一瞬外れても数え直さない（下の「何も当たらない周回」で使う）
+            state["pokemon_field_last_seen"] = now
             if (state["field_result_count"] >= 2
                     and now - state["field_result_since"] >= 0.5):
                 if black_comment_is_defeat:
+                    if state.get("defeat_seen") and rebattle != 0:
+                        # 12/14 F153（確認役の指摘）: 戦闘後の処理（after）で負けの暗転を見て戻った（ABSOL_MOVE19→18）。
+                        # 黒い会話はもう閉じているので、待ち続けずに戦闘前へ（負けは after で記録済み）
+                        state["active_seen"] = False
+                        state["result_seen"] = False
+                        self._ZA_story_battle_flow_mark(
+                            battle_flow_key, "WAIT_ENTRY",
+                            "stable_field_after_defeat")
+                        return bkprg_ret
                     # W戦はFIELDだけで再戦へ戻さない。勝利専用画像または
                     # BLACK_COMMENTの確定までbattle_functionを維持する。
                     self.wait(max(0.1, sleeptime))
@@ -23205,6 +25642,66 @@ class ZA_story_Base(ImageProcPythonCommand):
                         battle_flow_key, "RESULT_SEEN",
                         "stable_field_without_rebattle")
                     return prg_ret
+                if state.get("after_field_check") and not state.get("defeat_seen"):
+                    # 12/14 F153（確認役の指摘）: after がコインを見ないまま FIELD を見て、戦闘の Step へ確かめに戻した
+                    # （ユカリの連戦の対人戦）。場のポケモンを出しても戦闘へ戻らず FIELD が続いた＝戦闘は終わっていた。
+                    # 戦闘前へ戻すと、勝った相手を探して次の相手に話しかけ、Step と相手がずれるので after へ進む
+                    state["result_seen"] = True
+                    self._ZA_story_battle_flow_mark(
+                        battle_flow_key, "RESULT_SEEN", "field_after_check")
+                    return prg_ret
+                if (pokemon_defeat_black is not None
+                        and not state.get("defeat_seen")):
+                    # 12/5 F122: 敗戦時黒画面ありのポケモン戦は、負けの印を見ないままの FIELD で戦闘前へ戻さない。
+                    field_seconds = now - state["field_result_since"]
+                    if pokemon_defeat_black.get("win") == "field":
+                        if field_seconds >= float(self.ZA_STORY_POKEMON_BATTLE_FIELD_WIN_SECONDS):
+                            # 34: 勝っても会話が出ない。負けの印が無いまま FIELD が続いたら勝ち。
+                            state["result_seen"] = True
+                            # 24回目（確認役 23回目の指摘・条件143）: 上限の回数が残る1戦は勝ちと書かない（「不明」。進む先は同じ）
+                            after_limit = int(state.get("battle_step_limit_count") or 0) > 0
+                            field_reason = ("field_without_defeat_after_limit" if after_limit
+                                            else "field_without_defeat")
+                            note = getattr(self, "ZA_battle_outcome_note", None)
+                            if callable(note):
+                                note("pokemon", "unknown" if after_limit else "win", field_reason,
+                                     key=battle_flow_key)
+                            self._ZA_story_battle_flow_mark(
+                                battle_flow_key, "RESULT_SEEN",
+                                field_reason)
+                            win_state = pokemon_defeat_black.get("win_state") or prg_ret
+                            message = "[POKEMON_BATTLE] {}: FIELD {:.0f}s without defeat sign -> win -> {}".format(
+                                battle_flow_key, field_seconds, win_state)
+                            print(message)
+                            trace = getattr(self, "_za_trace", None)
+                            if callable(trace):
+                                trace(message)
+                            return win_state
+                    elif field_seconds < float(self.ZA_STORY_POKEMON_BATTLE_FIELD_RETRY_SECONDS):
+                        pass   # 味方の白い会話を待つ
+                    else:
+                        # 負けの印も会話も無いまま長く FIELD が続いた。印の見落としとして戦闘前へ（下の従来の処理）。
+                        message = ("[POKEMON_BATTLE] {}: FIELD {:.0f}s without white comment nor defeat sign "
+                                   "-> retry from before").format(battle_flow_key, field_seconds)
+                        print(message)
+                        trace = getattr(self, "_za_trace", None)
+                        if callable(trace):
+                            trace(message)
+                        pokemon_defeat_black = None
+                    if pokemon_defeat_black is not None:
+                        if state.get("pokemon_field_wait_since") != state["field_result_since"]:
+                            state["pokemon_field_wait_since"] = state["field_result_since"]
+                            message = ("[POKEMON_BATTLE] {}: FIELD without defeat sign -> wait for {} "
+                                       "(not back to before)").format(
+                                battle_flow_key,
+                                "FIELD {:.0f}s".format(float(self.ZA_STORY_POKEMON_BATTLE_FIELD_WIN_SECONDS))
+                                if pokemon_defeat_black.get("win") == "field" else "white comment")
+                            print(message)
+                            trace = getattr(self, "_za_trace", None)
+                            if callable(trace):
+                                trace(message)
+                        self.wait(max(0.1, sleeptime))
+                        return noprg_ret
                 # 白／緑・コイン・完了表示を見ないままフィールドへ
                 # 戻った場合は、勝利確定にせず再試行する。
                 state["active_seen"] = False
@@ -23239,8 +25736,15 @@ class ZA_story_Base(ImageProcPythonCommand):
                 self.wait(max(0.1, sleeptime))
                 return noprg_ret
 
-        state["field_result_count"] = 0
-        state["field_result_since"] = None
+        if (pokemon_defeat_black is not None and not state.get("defeat_seen")
+                and state.get("field_result_since") is not None
+                and time.monotonic() - float(state.get("pokemon_field_last_seen") or 0.0) <= 2.0):
+            # 12/5 F122: 敗戦時黒画面ありのポケモン戦は、FIELD が 2 秒まで外れても続きとして数える
+            # （FIELD が時々外れる場所で 30 秒・120 秒にいつまでも届かないのを防ぐ）。
+            pass
+        else:
+            state["field_result_count"] = 0
+            state["field_result_since"] = None
         self.wait(max(0.1, sleeptime))
         if state["active_seen"]:
             # 技演出中にLv.が一時的に消えても、入力や終了判定を行わない。
@@ -23359,12 +25863,35 @@ class ZA_story_Base(ImageProcPythonCommand):
                 wait=0.5, interval=0.1)
 
     def _ZA_story_battle_before_safe_renda_once(
-            self, green_check, sleeptime, battle_flow_key=""):
-        """before用に安全入力を1回だけ送り、停止理由を返す。"""
+            self, green_check, sleeptime, battle_flow_key="", back_end_pictures=()):
+        """before用に安全入力を1回だけ送り、停止理由を返す。
+        28回目: back_end_pictures は、after が戻した間の戻しの上限の記録にある終わりの絵（4択）。見えたら A で選ばずに止める。"""
         self.checkIfAlive()
         wait_time = max(0.1, float(sleeptime))
         hard_field_visible = self.image_check(
             "POKEMON_ZA_NO_BATTLE_FIELD_HARD_CHECK")
+
+        # 29回目（確認役 28回目の指摘・問題3・4。相談の結果）: 戻した戦闘前（戻しの上限の記録に終わりの絵がある）は、記録の終わりの
+        # 絵（目当ての戦闘の後にだけ出る CANARI_38 の4択）を HELP・FIELD・1〜3択より先に見る（開く途中に1〜3択の見本が先に当たって
+        # A を押す・FIELD と同時に当たって B や移動を送る、をしない）。0.4秒あけて2回続けて当たった時だけ止める（F096 の誤検知）
+        confirm_end = getattr(self, "_ZA_story_battle_before_end_picture_confirm", None)
+        decide_end = getattr(self, "_ZA_story_battle_before_end_picture_decide", None)
+        own_ends = tuple(back_end_pictures or ())
+        if callable(decide_end):
+            # 30回目（確認役 29回目の指摘・問題2。相談の結果）: 1回だけ当たった（2回目に外れた）記録の4択は、この回に A・B・移動を
+            # 送らない（FIELD・白い会話・1〜3択の見本が同時に当たっていても）。次の回に見直す。5回続いたら見送りをやめる
+            for picture in own_ends:
+                decision = decide_end(battle_flow_key, picture, hard_field_visible,
+                                      level_wait_limit=getattr(
+                                          self, "ZA_STORY_BATTLE_END_PICTURE_LEVEL_WAIT_LIMIT", 3))   # 33回目
+                if decision == "end":
+                    return "end_picture", picture
+                if decision == "wait":
+                    return "continue", "end_picture_unconfirmed"
+        elif callable(confirm_end):
+            for picture in own_ends:
+                if confirm_end(picture):
+                    return "end_picture", picture
 
         # HELPはFIELD上でも優先する。黒Commentと戦闘Lv.はSELECTより
         # 先に止め、黒Comment背景や戦闘HUDのSELECT誤一致を累計させない。
@@ -23374,7 +25901,12 @@ class ZA_story_Base(ImageProcPythonCommand):
                 wait=0.0, interval=0.1)
             self.wait(wait_time)
             return "continue", "POKEMON_ZA_HELP_MARKER"
-        if self.image_check("POKEMON_ZA_TEXT_BLACK_COMMENT"):
+        # 38回目（確認役 37回目の指摘・条件221。相談の結果）: 戻しの記録に4択がある間は、1〜3択の見本も当たる黒い会話を黒い会話として
+        # 扱わず、下の選択肢の確かめ（記録の4択の決め方・十字の上）へ回す（4択の見本が外れ、黒い会話の見本が誤って当たる4択を、B で
+        # 送らない。クリア回の CANARI_39 の入口の4択では、黒い会話の見本は 0.409（閾値0.90）で当たらない）
+        if self.image_check("POKEMON_ZA_TEXT_BLACK_COMMENT") and not (
+                own_ends and not hard_field_visible and any(self.image_check(picture) for picture in (
+                    "POKEMON_ZA_1_SELECT", "POKEMON_ZA_2_SELECT", "POKEMON_ZA_3_SELECT"))):
             return "black_comment", "POKEMON_ZA_TEXT_BLACK_COMMENT"
         observer = getattr(self, "_ZA_story_battle_screen_observe", None)
         screen_state = (observer(battle_flow_key,
@@ -23390,6 +25922,9 @@ class ZA_story_Base(ImageProcPythonCommand):
         # 1～4択はFIELD背景の模様を誤検知する場合があるため、
         # HARD_FIELD不一致時だけ扱う。
         if not hard_field_visible:
+            # 28回目（確認役 27回目の指摘・問題3）: after が戦闘前へ戻した間（戻しの上限の記録がある）に、その戦闘の after の
+            # 終わりの絵の選択肢（目当ての戦闘の後にだけ出る CANARI_38 の4択。back_end_pictures で受け取る）が出たら、A で選ばずに
+            # 止める（呼出元が after の進む先 CANARI_39 へ渡し、そこで4番目を選ぶ）。記録の無い時（戦闘の前の会話の選択肢）は従来どおり A
             for picture in (
                     "POKEMON_ZA_1_SELECT",
                     "POKEMON_ZA_2_SELECT",
@@ -23397,6 +25932,40 @@ class ZA_story_Base(ImageProcPythonCommand):
                     "POKEMON_ZA_4_SELECT"):
                 if not self.image_check(picture):
                     continue
+                if own_ends and callable(confirm_end):
+                    # 29回目: 記録の4択を待つ間（戻した戦闘前）は、どの選択肢でもすぐ A を押さない。1〜3択は開く途中の4択のことも
+                    # あるので少し待ち、記録の4択が2回続けて当たるか見る。当たらず、同じ選択肢がまだ出ていれば従来どおり A（戦闘の
+                    # 前の会話の選択肢）。記録の4択が1回だけ当たった・選択肢が消えた時は入力しない
+                    if picture not in own_ends:
+                        self.wait(max(0.5, wait_time))
+                    seen_once = False
+                    for own_end in own_ends:
+                        if callable(decide_end):
+                            # 30回目（確認役 29回目の指摘・問題2(b)）: 1回だけ当たった時も入力しない（1〜3択の見本がまだ当たっていても
+                            # A を押さない。上の説明のとおりにした）。この4択そのものが先に当たっていた時は、1回目に外れても1回に数える
+                            decision = decide_end(battle_flow_key, own_end, hard_field_visible,
+                                                  first_hit=(picture == own_end))
+                        else:
+                            decision = "end" if confirm_end(own_end) else ""
+                        if decision == "end":
+                            return "end_picture", own_end
+                        if decision == "wait":
+                            seen_once = True
+                    if seen_once or picture in own_ends or not self.image_check(picture):
+                        return "continue", "end_picture_unconfirmed"
+                elif picture in own_ends:
+                    return "end_picture", picture
+                if own_ends and picture not in own_ends:
+                    # 37回目（確認役 36回目の指摘・条件215。相談の結果）: 戻しの記録に4択がある戦闘前は、A の前に、1〜3択の見本の画面が
+                    # カーソルの動いた4択かを、選ばずに確かめる（十字の上で1番目へ寄せて4択の見本を見る。FIELD では送らない）。4択なら
+                    # 記録の4択として渡し（A を押さない）、確かめている途中は何も送らない。4択でなければ今までどおり A（話しかけの後の
+                    # 本物の選択肢）
+                    probe_up = getattr(self, "_ZA_story_choice_up_probe", None)
+                    probe = probe_up(battle_flow_key, "before") if callable(probe_up) else "no"
+                    if probe == "found" and "POKEMON_ZA_4_SELECT" in own_ends:
+                        return "end_picture", "POKEMON_ZA_4_SELECT"
+                    if probe != "no":   # 38回目（条件224）: 位置を読めない（"unsure"）回も何も送らない
+                        return "continue", "end_picture_unconfirmed"
                 self.pressRep(
                     Button.A, repeat=1, duration=0.15,
                     wait=0.0, interval=0.1)
@@ -23445,8 +26014,57 @@ class ZA_story_Base(ImageProcPythonCommand):
             battle_flow_key = prg_ret
         state = self._ZA_story_battle_flow_state(battle_flow_key)
         retry_entry = state["phase"] == "RETRY_ENTRY"
+        # 29回目（確認役 28回目の指摘・問題1・2。相談の結果「案 Y」）: 前の Step が目当ての相手へ押した A の時刻を、この戦闘の
+        # 状態へ移す（使うのは ZA_STORY_BATTLE_BEFORE_ON_SPOT_STATES の戦闘前だけ）
+        take_target_a = getattr(self, "_ZA_story_battle_target_a_take", None)
+        if callable(take_target_a):
+            take_target_a(noprg_ret, state)
+        # 24回目（確認役 23回目の指摘・相談の結果）: after が次の Step へ進まず戦闘前へ戻した後（戦闘らしい様子の無い1戦・
+        # stray の戦闘の後）、戦闘前にいた合計が600秒になっても戦闘が始まらなければ、「不明」と書いて次の Step へ進む
+        # （もう勝った相手・いない相手を探し続けない）
+        watch_check = getattr(self, "_ZA_story_battle_return_watch_check", None)
+        if callable(watch_check):
+            watch_next = watch_check(battle_flow_key)
+            if watch_next:
+                return watch_next
+        # 31回目（確認役 30回目の指摘・問題1。相談の結果）: 負けた時からの時計を毎回見て、長く戦闘が始まらない時は記録に残す
+        # 32回目（確認役 31回目の指摘・問題1。相談の結果）: 記録だけでなく、既にある戻し先へ中継する（ゲームを戻す・時刻を変えて
+        # 前の Step から入り直す）。中継の後も戦闘前にいた合計が同じ秒数になれば、もう1回。戻し先の無い戦闘前は記録だけ
+        relay_check = getattr(self, "_ZA_story_battle_defeat_relay_check", None)
+        defeat_long_note = getattr(self, "_ZA_story_battle_defeat_long_note", None)
+        # 33回目（確認役 32回目の指摘・問題3。相談の結果）: 戦闘前にいる＝戦闘の Step を出た。戦闘の Step の記録の4択の見張りは消す
+        # （戻した直後の1戦だけに使う。戦闘前が戦闘の始まりを見た時に、戻しの記録から作り直す）
+        had_guard = "back_end_guard" in state   # 36回目
+        for name in ("back_end_guard", "back_end_guard_since", "back_end_guard_noted",
+                     "back_end_nodisplay_since",   # 35回目
+                     "back_end_display_at", "back_end_display_noted", "back_end_select_noted"):   # 36回目
+            state.pop(name, None)
+        if had_guard:
+            # 36回目（確認役 35回目の指摘・問題7・条件211）: 見張りのあった1戦を出た。記録の4択の2つの数も消す（見張りがあった時だけ。
+            # 戦闘前が自分で数えている間は消さない）
+            for counts_name in ("_za_story_end_picture_with_level", "_za_story_end_picture_once"):
+                counts = getattr(self, counts_name, None)
+                if isinstance(counts, dict):
+                    counts.pop(str(battle_flow_key), None)
+        if callable(relay_check):
+            # 33回目（確認役 32回目の指摘・問題1）: 中継の上限に着いた時は止めず、結果の候補（不明）にして戦闘の Step へ渡すので、
+            # 戦闘の Step の名前も渡す
+            relay_ret = relay_check(battle_flow_key, state, noprg_ret, prg_ret=prg_ret)
+            if relay_ret:
+                return relay_ret
+        elif callable(defeat_long_note):
+            defeat_long_note(battle_flow_key, state, noprg_ret)
         # 先頭のポケモン（手持ちの欄で選ばれた枠）を戦闘の前の枠に戻す（11/16 X_LANK_MOVE12）
         lead_keeper = getattr(self, "_ZA_story_party_keep_lead", None)
+        # 30回目（確認役 29回目の指摘・問題6）: 戻しの記録の4択（目当ての戦闘の後にだけ出る CANARI_38 の4択）が映っている間は、
+        # 先頭の枠を戻す十字キーを送らない。31回目（確認役 30回目の指摘・問題3。相談の結果）: 映っているかを1コマで決めない。
+        # 戻しの記録に4択がある間（CANARI_37 の stray の後に戻した戦闘前だけ）は、先頭の枠を戻さない。記録は戦闘の始まり・4択を
+        # after の進む先へ渡した時・戻しの上限600秒・後ろの Step へ着いた時に消える（その後の戦闘前からは今までどおり戻す）。
+        # 先頭が違うまま目当ての1戦が始まることはある
+        back_watch_now = (getattr(self, "_za_story_battle_return_watch", None) or {}).get(str(battle_flow_key))
+        back_ends_now = tuple(back_watch_now.get("end_pictures") or ()) if isinstance(back_watch_now, dict) else ()
+        if back_ends_now:
+            lead_keeper = None
         if callable(lead_keeper):
             # 負けた後の入り直しでは新しく覚えない（覚えていれば戻す）。11/17 Z_84
             lead_keeper(battle_flow_key, record=not retry_entry)
@@ -23514,13 +26132,30 @@ class ZA_story_Base(ImageProcPythonCommand):
                 "EVENT entry stalled for {} sets -> {}".format(
                     battle_flow_key, marker_missing_limit,
                     marker_missing_fallback))
+            # 12/18 F153: 呼び出し元（ZA_story_event_entry_recovery_step）が、この戻しの時に時間切れの数え始めを消す
+            self._za_story_event_marker_fallback_fired = marker_missing_fallback
             return marker_missing_fallback
 
         safe_options = dict(green_check=green_check, sleeptime=sleeptime)
         if battle_flow_key in getattr(self, "ZA_STORY_BATTLE_SCREEN_POLICIES", {}):
             safe_options["battle_flow_key"] = battle_flow_key
+        # 28回目（確認役 27回目の指摘・問題3）: 戻しの上限の記録にある終わりの絵（目当ての戦闘の後にだけ出る4択）は、1回の連打が
+        # A で選ばずに止める（見張る戦闘でなくても渡す。記録の無い時は渡さない）
+        back_watch = (getattr(self, "_za_story_battle_return_watch", None) or {}).get(str(battle_flow_key))
+        back_end_pictures = tuple(back_watch.get("end_pictures") or ()) if isinstance(back_watch, dict) else ()
+        if back_end_pictures:
+            safe_options["back_end_pictures"] = back_end_pictures
         stop_reason, stop_picture = self._ZA_story_battle_before_safe_renda_once(
             **safe_options)
+        if stop_reason != "field" and stop_picture != "no_input":
+            # 34回目（案C）: FIELD だけでない画面（戦闘・結果・会話・話しかけの印・選択肢・HELP など）を見たら、結果の候補の計時を消す
+            # （何も映らない回は消さない。数え直すかは FIELD を見た回の間の秒で決める）
+            state.pop("candidate_field_since", None)
+            state.pop("candidate_field_last", None)
+        # 20回目（確認役 19回目の指摘・条件114 の前半）: 手持ちがしまえないまま戻した印は、Lv の無い FIELD が3秒続いたら消す
+        put_away_check = getattr(self, "_ZA_story_partner_mark_put_away_check", None)
+        if callable(put_away_check):
+            put_away_check(battle_flow_key, state, stop_reason)
         # Step固有の復旧判定から、共通beforeが実際にどの画面で
         # noprg_retへ戻ったかを区別できるようにする。戻り値だけでは
         # FIELD／全画像不一致と、Comment・SELECT処理後を判別できない。
@@ -23538,15 +26173,104 @@ class ZA_story_Base(ImageProcPythonCommand):
             print(
                 "[BATTLE_RENDA_BEFORE] {}: stop={} picture={}".format(
                     battle_flow_key, stop_reason, stop_picture))
+        # 31回目（確認役 30回目の指摘・問題2）: 消した数を覚えておき、下の「result」で結果の印（入口アイコン・ミッション達成・コイン）を
+        # 結果にせず話しかけの印・FIELD と同じに扱う時（何も送らず待つ時も）は戻す（入口アイコンが映り続けても数が毎回消えない）
+        marker_missing_popped = None
         if stop_reason not in {"field", "chat"} and marker_missing_limit > 0:
             # EVENT探索が連続したFIELD周回だけを1セットとして数える。
             # 戦闘・結果画面など別画面へ進めた場合は前回分を持ち越さない。
             # CHAT_MARKERはこの下でEVENT探索するため、FIELDと同じセット。
-            marker_missing_counts.pop(marker_missing_key, None)
+            marker_missing_popped = marker_missing_counts.pop(marker_missing_key, None)
+
+        def marker_missing_restore():
+            if marker_missing_popped is not None and marker_missing_key not in marker_missing_counts:
+                marker_missing_counts[marker_missing_key] = marker_missing_popped
+
+        if stop_reason == "end_picture":
+            # 28回目（確認役 27回目の指摘・問題3）: 戻した戦闘前で、その戦闘の after の終わりの絵（目当ての戦闘の後にだけ出る4択）を
+            # 見た（連打は A を押していない）→ after の進む先へ渡す
+            return self._ZA_story_battle_before_end_picture_next(
+                battle_flow_key, stop_picture, noprg_ret)
+
+        # 32回目（確認役 31回目の指摘・問題2。相談の結果）: 入口アイコン（ミッション達成も）で止まらなかった回は、続けて当たった数を
+        # 数え直す（歩かない待ちに入るのは2回続けて当たった時だけ）
+        icon_stop = (stop_reason == "result"
+                     and stop_picture in ("POKEMON_ZA_IN_ICON", "POKEMON_ZA_MISSION_COMPLETE"))
+        if not icon_stop:
+            state.pop("icon_hits", None)
+        # 32回目: 歩かない待ちの間は、入口アイコン・話しかけの印・FIELD・何も無い画面のどれでも、歩かず A も押さず、受け入れの
+        # 時計だけを毎回見る（入口アイコンが1コマ外れても歩き出さない。話しかけの A で物語を進めない）。戦闘の始まり・会話・
+        # コインは今までどおり下で扱う
+        icon_hold = getattr(self, "_ZA_story_battle_defeat_icon_hold", None)
+        if (callable(icon_hold) and state.get("icon_no_walk")
+                and (icon_stop or stop_reason in ("chat", "field", "continue"))):
+            marker_missing_restore()
+            if icon_stop or stop_reason in ("chat", "field"):
+                # 動ける画面を見た（29回目の目当てへの A の印は、2回目から使わない）
+                target_a_free = getattr(self, "_ZA_story_battle_target_a_free", None)
+                if callable(target_a_free):
+                    target_a_free(state)
+            return icon_hold(battle_flow_key, state, noprg_ret, prg_ret, sleeptime)
 
         if stop_reason == "active_level":
+            partner_out = getattr(self, "_ZA_story_battle_before_partner_out", None)
+            if callable(partner_out) and partner_out(battle_flow_key, state, noprg_ret):
+                return noprg_ret   # 12/15 F153（11回目）: 負けて戻した直後の手持ちの Lv。しまってから話しかける
+            # 19回目（確認役 18回目の指摘・条件114）: 本当の1戦の始まり（会話を送った後・見張る戦闘で地図の判定が偽）なら、
+            # 手持ちがしまえないまま戻した時の印を消す（下で会話を送った印を消す前に見る）
+            clear_mark = getattr(self, "_ZA_story_partner_mark_clear_on_real_battle", None)
+            if callable(clear_mark):
+                clear_mark(battle_flow_key, state)
             comment_required = noprg_ret not in getattr(
                 self, "ZA_STORY_BATTLE_BEFORE_COMMENT_EXEMPT_STATES", ())
+            # 15回目（確認役 14回目の指摘）: 負けの後に FIELD が続いて WAIT_ENTRY で戻した時（黒い会話を負けにする戦闘で
+            # after が負けを見て戦闘の Step へ戻し、FIELD が0.5秒続いた。アブソル MOVE19→18→17）も、負けた後の入り直しと
+            # して同じに見る。負けた1戦が別の相手との戦闘（stray）だった時は、会話なしの次の戦闘も別の相手とみて、その場の
+            # 再戦にしない（表示が1.5秒より遅れても stray のまま。物語の戦闘を飛ばさない）
+            no_display_rematch = bool(
+                comment_required and (retry_entry or state.get("entry_after_defeat"))
+                and not state.get("comment_closed_before_battle")
+                and not state.get("battle_display_seen") and not state.get("stray_return"))
+            if no_display_rematch:
+                # 14回目（確認役 13回目の指摘）: 表示のある戦闘でも、Lv の最初のコマにはまだ逃げるの印・ボールの列が
+                # 無いことが多い（12/15 の勝ち負けの動画で Lv の出始め326回のうち130回。出るまで約0.5〜1秒）。1枚で
+                # 決めず、0.5秒おきに4回（約1.5秒）見て、一度でも表示が出たら別の相手との戦闘（stray）のまま。途中で
+                # Lv が消えたら（戦闘の始まりの一瞬の Lv）決めずに戦闘前に留まり、次に見直す
+                for check_index in range(4):
+                    if check_index:
+                        self.wait(0.5)
+                    if (self.image_check("POKEMON_ZA_ESCAPE")
+                            or self.image_check("POKEMON_ZA_BATTLE_BALL_CHECK")):
+                        no_display_rematch = False
+                        break
+                    if not self.image_check("POKEMON_ZA_BATTLE_ACTIVE_LEVEL"):
+                        return noprg_ret
+            if no_display_rematch:
+                # 12/15 F153（13回目。確認役 12回目の指摘）: 負けて戻した直後（RETRY_ENTRY）に会話を送らないまま始まった、
+                # 表示の出ない戦闘（負けた1戦でも表示を見ていない）は、その場の再戦とみて別の相手との戦闘（stray）に
+                # しない。stray にすると、勝った後に戦闘前へ戻り、もう勝った相手を探し続ける。別の相手（野生・トレーナー）
+                # との戦闘なら逃げるの印か相手のボールの列が出る
+                comment_required = False
+                message = ("[BATTLE_STRAY] {}: battle without the battle display right after the retry at {} "
+                           "-> rematch, not a stray battle").format(battle_flow_key, noprg_ret)
+                print(message)
+                trace = getattr(self, "_za_trace", None)
+                if callable(trace):
+                    trace(message)
+            # 29回目（確認役 28回目の指摘・問題1・2。相談の結果「案 Y」）: 入口アイコンで終わる戦闘の戦闘前で、目当ての相手へ押した A
+            # （前の Step が話しかけの印・扉の印を確かめて押した A、この戦闘前が話しかけの印で押した A）の後、動ける画面（FIELD・
+            # A を押さなかった話しかけの印）を2回目に見るまでに、上限の秒の内に会話を見ないまま始まった戦闘は、その A が始めた
+            # 目当ての1戦とみる（会話を見落としても stray にしない。負けの後の入り直し・戻した後でも、A の後なら同じ）。A の印は
+            # この戦闘の始まりで使い切る（次の1戦へ持ち越さない）。判断は記録に残す
+            judge_target_a = getattr(self, "_ZA_story_battle_target_a_judge", None)
+            if (comment_required and not state.get("comment_closed_before_battle")
+                    and noprg_ret in getattr(self, "ZA_STORY_BATTLE_BEFORE_ON_SPOT_STATES", ())
+                    and callable(judge_target_a)):
+                if judge_target_a(battle_flow_key, noprg_ret, state):
+                    comment_required = False
+            else:
+                state.pop("target_a_at", None)
+                state.pop("target_a_free", None)
             if comment_required and not state.get("comment_closed_before_battle"):
                 # 会話を送る前の戦闘＝目当てとは別の相手。戦ってから、この対戦前へ戻る
                 state["stray_return"] = noprg_ret
@@ -23559,7 +26283,21 @@ class ZA_story_Base(ImageProcPythonCommand):
                     trace(message)
             else:
                 state.pop("stray_return", None)
+            # 24回目（確認役 23回目の指摘・条件147）: 始まりを決めた形を覚える（会話を送らず Lv だけで決めたか・戻り先）。
+            # 戦闘の Step の上限で手持ちとみた1戦で戦闘らしい様子を見ていなければ、after がここへ戻す。戦闘らしい様子の印は
+            # 1戦ごと（戦闘前から始まるたびに消す）
+            state["entry_lv_only"] = not bool(state.get("comment_closed_before_battle"))
+            state["entry_return"] = noprg_ret
+            for name in ("battle_real_seen", "battle_map_false_total", "battle_map_false_last",
+                         "battle_display_history",
+                         "battle_map_false_since", "battle_map_false_count"):   # 25回目
+                state.pop(name, None)
             state["comment_closed_before_battle"] = False
+            # 12/15 F153（13回目。確認役 12回目の指摘）: 戦闘前から始まる1戦ごとに「戦闘の表示を見た」印を消す（前の別の
+            # 相手との戦闘・負けた戦闘の印を、表示の出ない本当の戦闘へ持ち越さない。表示のある戦闘は、戦闘の Step が
+            # 表示を見て付け直す）
+            state.pop("battle_display_seen", None)
+            state.pop("stray_battle_seen", None)   # 22回目: stray で本当の戦闘の表示を見た印も1戦ごとに消す
             state["active_seen"] = True
             state["field_result_count"] = 0
             state["field_result_since"] = None
@@ -23617,12 +26355,129 @@ class ZA_story_Base(ImageProcPythonCommand):
             return prg_ret
 
         if stop_reason == "result":
-            self._ZA_story_battle_flow_mark(
-                battle_flow_key, "RESULT_CANDIDATE",
-                "{}_before_renda".format(stop_picture))
-            return prg_ret
+            # 26回目（確認役 25回目の指摘・条件147・162。相談の結果）: 様子の無いまま戦闘前へ戻した後（stray の後も）で、まだ本当の
+            # 戦闘らしい様子を見ていない間は、入口アイコンを結果にしない（建物の入口の近くに立つと出続ける印で、戦闘が済んだ印では
+            # ない。結果にすると戦闘の Step → after → 次の Step へ、目当ての戦闘をしないまま進む）。話しかけの印・FIELD の扱いへ
+            # 進めて目的地の印へ近づき直す（戻した後の上限600秒は同じ）。
+            # 27回目（確認役 26回目の指摘・条件165〜167。相談の結果）: 印ごとに分ける。
+            # - ミッション達成: 戻した後（stray の後も）は結果にしない（別のミッションの達成のこともあり、進むと目当ての戦闘を飛ばす）
+            # - コイン: stray の戦闘の後に戻した間は結果にしない（after は FIELD を見るとコインが映っていても抜けるので、stray に勝った
+            #   直後の賞金が残っている。目当ての1戦の勝ちではない）。様子の無いまま戻した後（stray なし）は従来どおり結果の候補
+            #   （戦闘の Step が勝ちと書く）。様子の無いとみる1戦は表示の出ない戦闘（物語の相手）で、別の相手（野生・トレーナー）なら
+            #   逃げるの印かボールの列が出て様子ありとなり戻さない。戻した直後のコインは、戻す前の1戦（目当ての相手）に勝った賞金が
+            #   遅れて出たもので、目当ての戦闘を飛ばしていない
+            # - 入口アイコン: 結果にしない（28回目: stray の後も。確認役 27回目の指摘・問題1。建物の近くならどこでも映り、目当ての
+            #   戦闘が済んだ印にならない。27回目は stray の後に戻した間だけ結果の候補にしていた）
+            # - 28回目: 戻しの記録にある終わりの絵（目当ての戦闘の後にだけ出る4択）が一緒に映っていたら、after の進む先へ渡す
+            back_pending = getattr(self, "_ZA_story_battle_back_pending", None)
+            if (stop_picture in ("POKEMON_ZA_IN_ICON", "POKEMON_ZA_COIN_ICON", "POKEMON_ZA_MISSION_COMPLETE")
+                    and callable(back_pending) and back_pending(battle_flow_key, state)):
+                watch = (getattr(self, "_za_story_battle_return_watch", None) or {}).get(str(battle_flow_key)) or {}
+                stray_watch = watch.get("why") == "stray"
+                # 30回目（確認役 29回目の指摘・問題3）: 結果の印で止まった時の記録の4択も、0.4秒あけて2回見て決める（stray に勝った
+                # 直後のコインが残る1コマに4択の誤検知が重なっても、目当ての戦闘をしないまま after の進む先へ渡さない）。1回だけ当たった
+                # 時はこの回は何も送らない（次の回に見直す）。5回続いたら見送りをやめ、下の今までの扱いへ
+                decide_end = getattr(self, "_ZA_story_battle_before_end_picture_decide", None)
+                own_end = None
+                own_end_wait = False
+                for picture in tuple(watch.get("end_pictures") or ()):
+                    if callable(decide_end):
+                        decision = decide_end(battle_flow_key, picture, True,
+                                              level_wait_limit=getattr(
+                                                  self, "ZA_STORY_BATTLE_END_PICTURE_LEVEL_WAIT_LIMIT", 3))   # 33回目
+                    else:
+                        decision = "end" if self.image_check(picture) else ""
+                    if decision == "end":
+                        own_end = picture
+                        break
+                    if decision == "wait":
+                        own_end_wait = True
+                trace = getattr(self, "_za_trace", None)
+                if own_end:
+                    return self._ZA_story_battle_before_end_picture_next(battle_flow_key, own_end, noprg_ret)
+                if own_end_wait:
+                    marker_missing_restore()   # 31回目
+                    return noprg_ret
+                if stop_picture == "POKEMON_ZA_COIN_ICON" and not stray_watch:
+                    self._ZA_story_battle_flow_mark(
+                        battle_flow_key, "RESULT_CANDIDATE",
+                        "{}_before_renda".format(stop_picture))
+                    return prg_ret
+                noted = state.get("back_result_noted")
+                if not isinstance(noted, list):
+                    noted = state["back_result_noted"] = []
+                if stop_picture not in noted:
+                    noted.append(stop_picture)
+                    message = ("[BATTLE_FLOW] {}: {} at the battle entry after going back{} -> "
+                               "not a result (approach the EVENT again)").format(
+                                   battle_flow_key, stop_picture, " from a stray battle" if stray_watch else "")
+                    print(message)
+                    if callable(trace):
+                        trace(message)
+                marker_missing_restore()   # 31回目: 結果にしない（下の話しかけの印・FIELD で数える）
+                if self.image_check("POKEMON_ZA_CHAT_MARKER"):
+                    stop_reason, stop_picture = "chat", "POKEMON_ZA_CHAT_MARKER"
+                elif self.image_check("POKEMON_ZA_NO_BATTLE_FIELD_HARD_CHECK"):
+                    stop_reason, stop_picture = "field", "POKEMON_ZA_NO_BATTLE_FIELD_HARD_CHECK"
+                else:
+                    return noprg_ret
+            else:
+                # 30回目（確認役 29回目の指摘・問題4。相談の結果）: 負けた後の入り直し（次の戦闘が始まるまで）は、入口アイコン・ミッション
+                # 達成を結果にしない（負けて戻された所の近くの建物でも映る。結果にすると、戦闘の Step が負けた1戦の様子で勝ちと書き、
+                # 再戦をしないまま次へ進む）。目的地の印へ近づき直す。600秒たち話しかけを2回しても戦闘が始まらない時と、1200秒たった時は、
+                # 負けの取り違え（実は勝っていた）とみて従来どおり結果の候補にする（戦闘の Step は勝ちと書かず不明にする）
+                defeat_wait = False
+                if (stop_picture in ("POKEMON_ZA_IN_ICON", "POKEMON_ZA_MISSION_COMPLETE")
+                        and state.get("entry_after_defeat") and rebattle != 0):
+                    defeat_wait_check = getattr(self, "_ZA_story_battle_defeat_marker_wait", None)
+                    defeat_wait = bool(callable(defeat_wait_check)
+                                       and defeat_wait_check(battle_flow_key, state, stop_picture))
+                if defeat_wait:
+                    # 31回目（確認役 30回目の指摘・問題2）: 待つ間は印を見失った数を消さない（FIELD・話しかけの印と同じに数える）
+                    marker_missing_restore()
+                    # 31回目（確認役 30回目の指摘・問題1。相談の結果「案P」）: ZA_STORY_BATTLE_DEFEAT_ICON_NO_WALK_STATES の戦闘前（Z_83）は、
+                    # 主画面のわざと負けの直後でなければ前へ歩かない（勝った後のホテルの前から扉へ入らない）。話しかけの印が見えれば
+                    # その場で A（話しかけの回数に数える）、見えなければ待つ。印を見失った数は増やさない
+                    intentional_check = getattr(self, "_ZA_story_battle_defeat_was_intentional", None)
+                    intentional = bool(callable(intentional_check) and intentional_check(battle_flow_key, state))
+                    if (noprg_ret in getattr(self, "ZA_STORY_BATTLE_DEFEAT_ICON_NO_WALK_STATES", ())
+                            and not intentional):
+                        # 32回目（確認役 31回目の指摘・問題2。相談の結果）: 入口アイコンが2回続けて当たったら歩かない待ちに入る
+                        # （以後は映らない回も歩かず A も押さない。上の icon_hold）。1回目は何も送らずに見直す（1コマの誤一致なら
+                        # 次の回に外れ、今までどおり近づく）。31回目の「その場で A」はやめた（A で物語が進み建物へ移ることがある）
+                        hits = state["icon_hits"] = int(state.get("icon_hits") or 0) + 1
+                        if hits >= int(getattr(self, "ZA_STORY_BATTLE_DEFEAT_ICON_HITS", 2) or 2):
+                            state["icon_no_walk"] = True
+                            message = ("[BATTLE_FLOW] {}: {} seen {} times in a row after a defeat at {} -> stay "
+                                       "(no walk, no A) until the result is accepted or the game is reset").format(
+                                           battle_flow_key, stop_picture, hits, noprg_ret)
+                            print(message)
+                            trace = getattr(self, "_za_trace", None)
+                            if callable(trace):
+                                trace(message)
+                            return self._ZA_story_battle_defeat_icon_hold(
+                                battle_flow_key, state, noprg_ret, prg_ret, sleeptime)
+                        self.wait(max(0.1, float(sleeptime)))
+                        return noprg_ret
+                    if self.image_check("POKEMON_ZA_CHAT_MARKER"):
+                        stop_reason, stop_picture = "chat", "POKEMON_ZA_CHAT_MARKER"
+                    elif self.image_check("POKEMON_ZA_NO_BATTLE_FIELD_HARD_CHECK"):
+                        stop_reason, stop_picture = "field", "POKEMON_ZA_NO_BATTLE_FIELD_HARD_CHECK"
+                    else:
+                        return noprg_ret
+                else:
+                    self._ZA_story_battle_flow_mark(
+                        battle_flow_key, "RESULT_CANDIDATE",
+                        "{}_before_renda".format(stop_picture))
+                    return prg_ret
 
         if stop_reason == "chat":
+            # 29回目（案 Y）: 動ける画面（話しかけの印）を見た。下で A を押したら、目当てへの A として覚え直す
+            # （ZA_STORY_BATTLE_BEFORE_ON_SPOT_STATES）
+            target_a_free = getattr(self, "_ZA_story_battle_target_a_free", None)
+            if callable(target_a_free):
+                target_a_free(state)
+            target_a_pressed = getattr(self, "_ZA_story_battle_target_a_pressed", None)
             # 話しかけ表示はRendaを止めてから指定マーカーを中央化し、0.05秒
             # 接近後も表示が残っている場合だけAを送る。再戦なしでは
             # 既定移動で接近済みなのでEVENTを探さず、その場でAを送る。
@@ -23631,6 +26486,8 @@ class ZA_story_Base(ImageProcPythonCommand):
                 self.pressRep(
                     Button.A, repeat=1, duration=0.15,
                     wait=0.5, interval=0.1)
+                if callable(target_a_pressed):
+                    target_a_pressed(state)   # 29回目
             else:
                 event_marker_aligned = self.ZA_markerdir(
                     entry_marker, 1, nofiled=True,
@@ -23652,11 +26509,25 @@ class ZA_story_Base(ImageProcPythonCommand):
                         self.pressRep(
                             Button.A, repeat=1, duration=0.15,
                             wait=0.5, interval=0.1)
+                        if callable(target_a_pressed):
+                            target_a_pressed(state)   # 29回目
                 else:
                     self.wait(max(0.1, float(sleeptime)))
             return noprg_ret
 
         if stop_reason == "field":
+            # 34回目（ユーザー 12/15「ストーリークリア動作に影響なければいれてよい」・案C）: 結果の候補のまま FIELD だけが60秒続いたら、
+            # 受け入れて戦闘の Step へ渡す（戦闘の Step が不明として after へ進む）
+            candidate_timeout = getattr(self, "_ZA_story_battle_candidate_field_timeout", None)
+            if callable(candidate_timeout):
+                timeout_ret = candidate_timeout(battle_flow_key, state, prg_ret)
+                if timeout_ret:
+                    return timeout_ret
+            # 29回目（案 Y）: 動ける画面（FIELD）を見た。下で話しかけの印に A を押したら、目当てへの A として覚え直す
+            target_a_free = getattr(self, "_ZA_story_battle_target_a_free", None)
+            if callable(target_a_free):
+                target_a_free(state)
+            target_a_pressed = getattr(self, "_ZA_story_battle_target_a_pressed", None)
             # RESULT_SEEN（after到達後）または再戦なしでは、EVENT探索・
             # 移動を行わない。
             event_marker_aligned = False
@@ -23695,6 +26566,8 @@ class ZA_story_Base(ImageProcPythonCommand):
                             self.pressRep(
                                 Button.A, repeat=1, duration=0.15,
                                 wait=0.5, interval=0.1)
+                            if callable(target_a_pressed):
+                                target_a_pressed(state)   # 29回目
                             return noprg_ret
                         if not self.image_check(
                                 "POKEMON_ZA_NO_BATTLE_FIELD_HARD_CHECK"):
@@ -23708,6 +26581,8 @@ class ZA_story_Base(ImageProcPythonCommand):
                             self.pressRep(
                                 Button.A, repeat=1, duration=0.15,
                                 wait=0.5, interval=0.1)
+                            if callable(target_a_pressed):
+                                target_a_pressed(state)   # 29回目
                             return noprg_ret
             return noprg_ret
 
@@ -24647,10 +27522,117 @@ class ZA_story_Base(ImageProcPythonCommand):
             battle_debug_defeat=battle_debug_defeat,
             attack_without_active_level=attack_without_active_level)
 
+    def _ZA_story_battle_after_judge(self, outcome_key):
+        """2026-12-14 F153: 戦闘後の処理（after）で、種類ごとの判定（ZA_battle_judge）を1回行う。返り値は (結果, 根拠)。
+
+        確かな印で勝った後（コイン・終わりの絵など。その後の暗い画面は物語）と、負けを見た後（負けの後の画面）は
+        判定しない。勝ち（賞金のコイン）は記録だけする。
+        """
+        judge = getattr(self, "ZA_battle_judge", None)
+        flow_state = getattr(self, "_ZA_story_battle_flow_state", None)
+        if not (callable(judge) and callable(flow_state)):
+            return (None, "")
+        state = flow_state(outcome_key)
+        strong_win = getattr(self, "ZA_battle_outcome_strong_win", None)
+        # 12/15 F153: 同じ1戦（戦闘の表示へ切り替わるまで）で after の緑の枠を見た後も判定しない（先に弱い勝ちを
+        # 書いた1戦では、緑の枠の勝ちが記録に重ならず strong_win が偽のままなので、この印で見る）
+        attempt = (getattr(self, "_za_battle_outcome_attempts", None) or {}).get(str(outcome_key), 0)
+        # 29回目（確認役 28回目の指摘・問題5）: 戦闘の Step が「戦闘を一度も見ていない」と不明に書いた1戦は判定しない（その後に見た
+        # ミッション達成・コインを勝ちに書き直さない。戦闘を見ていないので負けも無い）
+        outcome_last = (getattr(self, "_za_battle_outcome_last", None) or {}).get(str(outcome_key)) or {}
+        if (outcome_last.get("result") == "unknown" and outcome_last.get("attempt") == attempt
+                and str(outcome_last.get("source") or "") in getattr(
+                    self, "ZA_BATTLE_OUTCOME_KEEP_UNKNOWN_SOURCES", ())):
+            return (None, "")
+        if (state.get("defeat_seen") or (callable(strong_win) and strong_win(outcome_key))
+                or state.get("after_green_win_attempt") == attempt
+                or state.get("after_complete_win_attempt") == attempt):
+            return (None, "")
+        try:
+            verdict, verdict_source = judge(outcome_key, state, confirm_seconds=0.3)
+        except Exception as error:   # 判定の失敗で戦闘後の処理を止めない
+            print("[BATTLE_OUTCOME] judge failed: {}".format(error))
+            return (None, "")
+        if verdict == "win":
+            note = getattr(self, "ZA_battle_outcome_note", None)
+            if callable(note):
+                note(None, "win", verdict_source + "_after", key=outcome_key)
+            return (verdict, verdict_source)
+        if verdict is None and self.image_check("POKEMON_ZA_MISSION_COMPLETE"):
+            # 12/15 F153（12回目。確認役 11回目の指摘）: after で COMPLETE（ランク戦などのミッション達成。4文字のうち3つ）を
+            # 見たら確かな勝ちにする。戦闘の Step が途中の白い会話で after へ移った後に勝つと、COMPLETE を見るのは after
+            # だけで、後の物語の「日付が変わる黒い画面＋紺の枠」を負けにして戦闘前へ戻していた（実機 12/15 05:03 副画面
+            # X_LANK_MOVE12→13 と同じ形。05:03 の録画では COMPLETE が14コマで当たり、入口アイコンは0コマ）。先に弱い勝ちを
+            # 書いた1戦でも効くよう、緑の枠と同じく印で覚える
+            state["after_complete_win_attempt"] = attempt
+            # 26回目（確認役 25回目の指摘・条件162。相談の結果）: 様子の無いまま戦闘前へ戻した後（まだ本当の戦闘らしい様子を見て
+            # いない間）は、ミッション達成を勝ちと書かない（別のミッションの達成のこともある。不明）。この後の扱い（負けの見分けを
+            # しない・Lv を手持ちとみる）は同じ
+            # 27回目（確認役 26回目の指摘・条件168。相談の結果）: 不明と書いた時も、この1戦の負けの見分けはしない。理由: ミッション
+            # 達成は戦闘が終わってフィールドへ戻った後に出る印で、同じ1戦の中で後から負けることはない。後に出る物語の「黒い画面＋
+            # 紺の枠」（翌日……）を負けと読むと、勝った相手を探しに戦闘前へ戻ってしまう。戦闘が続いていれば、地図の判定が偽の Lv
+            # は手持ちとみず（3秒待って）戦闘の Step へ戻し、戦闘の表示で新しい1戦（ZA_battle_outcome_next_attempt）になって負けの
+            # 見分けも戻る。抜け先: 手持ちをしまえたら FIELD で次の Step（不明のまま）。しまえないまま60秒でも次の Step
+            back_pending = getattr(self, "_ZA_story_battle_back_pending", None)
+            complete_unsure = bool(callable(back_pending) and back_pending(outcome_key, state))
+            note = getattr(self, "ZA_battle_outcome_note", None)
+            if callable(note):
+                if complete_unsure:
+                    note(None, "unknown", "mission_complete_after_back", key=outcome_key)
+                else:
+                    note(None, "win", "POKEMON_ZA_MISSION_COMPLETE", key=outcome_key)
+            message = ("[BATTLE_AFTER] {}: mission complete after the battle -> {} "
+                       "(no defeat check until the battle screen returns)").format(
+                           outcome_key, "result unknown (after going back without a real battle)"
+                           if complete_unsure else "confirmed win")
+            print(message)
+            trace = getattr(self, "_za_trace", None)
+            if callable(trace):
+                try:
+                    trace(message)
+                except Exception:
+                    pass
+            return ("win", "POKEMON_ZA_MISSION_COMPLETE")
+        if verdict is None:
+            # 12/15 F153（通しで発見: 01:00 副画面 Y ランク戦）: 表（ZA_STORY_BATTLE_GREEN_WIN_KEYS）の戦闘では、after の
+            # 緑の枠（「勝利を確認しました!」など、ゲームの知らせ）は勝った後にだけ出る。確かな勝ちにして、後の物語の
+            # 「黒い画面＋紺の枠」（「翌日……」）を負けにしない（Y ランク戦は勝った 95 秒後のそれを負けにして戦闘前へ
+            # 戻しかけた）。負けの判定（上）の後に見る。補完モード（日本語以外）の緑の見本は白黒の▼だけで紺の枠にも
+            # 当たる（421 行の注記）ので使わない
+            green_keys = getattr(self, "ZA_STORY_BATTLE_GREEN_WIN_KEYS", ()) or ()
+            supplemental = bool(getattr(getattr(getattr(
+                self, "_command_supplemental_session", None), "options", None), "supplemental", False))
+            if (str(outcome_key) in green_keys and not supplemental
+                    and self.image_check("POKEMON_ZA_TEXT_GREEN_COMMENT")):
+                state["after_green_win_attempt"] = attempt
+                note = getattr(self, "ZA_battle_outcome_note", None)
+                if callable(note):
+                    note(None, "win", "green_comment_after", key=outcome_key)
+                message = ("[BATTLE_AFTER] {}: green comment after the battle -> confirmed win "
+                           "(no defeat check until the battle screen returns)").format(outcome_key)
+                print(message)
+                trace = getattr(self, "_za_trace", None)
+                if callable(trace):
+                    try:
+                        trace(message)
+                    except Exception:
+                        pass
+                return ("win", "green_comment_after")
+        return (verdict, verdict_source)
+
     def _ZA_story_battle_after_safe_renda(
             self, selected_pic, selected_target, endpictures, sleeptime,
-            guri_select_defeat_state="", battle_flow_key=""):
-        """B連打を基準にし、停止した画面の種類と画像名を返す。"""
+            guri_select_defeat_state="", battle_flow_key="", outcome_key="",
+            deadline=None, select_b=False):
+        """B連打を基準にし、停止した画面の種類と画像名を返す。
+
+        outcome_key（2026-12-14 F153）: 戦闘後の会話を送る間も、種類ごとの判定（ZA_battle_judge）で負けの暗転を
+        見張る。負けを見たら B で送らず "defeat_screen" で返す（戦闘の途中の会話の後に負けると、B で暗転を
+        送って FIELD で次の相手へ進んでいた。台帳 F001 条件4・5）。賞金のコインは勝ちとして記録だけする。
+        deadline（2026-12-14 F153）: time.monotonic() がこの時刻を過ぎたら "timeout" で返す（見張りなしの通しで、
+        知らない画面に B を送り続けて止まらないように）。
+        """
+        import time   # 12/15 F153: 上限の時計。関数だけを取り出して動かすテスト（GURI_116）でも動くように
         false_pictures = {
             None, "", "RETURN_FALSE", "RETURN FALSE",
             "POKEMON_ZA_FALSE_RETURN",
@@ -24670,6 +27652,8 @@ class ZA_story_Base(ImageProcPythonCommand):
 
         while True:
             self.checkIfAlive()
+            if deadline is not None and time.monotonic() >= float(deadline):
+                return "timeout", ""
 
             # 指定選択画像とHELPだけは、停止画像より先にAで閉じる。
             # これによりHELPと終了画像が重なっても即終了しない。
@@ -24691,10 +27675,20 @@ class ZA_story_Base(ImageProcPythonCommand):
                 self.wait(wait_time)
                 continue
 
+            if outcome_key:
+                after_judge = getattr(self, "_ZA_story_battle_after_judge", None)
+                verdict, verdict_source = (
+                    after_judge(outcome_key) if callable(after_judge) else (None, ""))
+                if verdict == "defeat":
+                    return "defeat_screen", verdict_source
+
             for picture in endpictures:
                 if self.image_check(picture):
                     return "endpicture", picture
-            if self.image_check("POKEMON_ZA_TEXT_BLACK_COMMENT"):
+            # 38回目（確認役 37回目の指摘・条件221。相談の結果）: select_b（戻した後の4択で終わる after）の間は、1〜3択の見本も当たる
+            # 黒い会話を黒い会話として扱わず、下の選択肢の確かめ（十字の上）へ回す（黒い会話の B 10回の後の A で4択の項目を選ばない）
+            if self.image_check("POKEMON_ZA_TEXT_BLACK_COMMENT") and not (
+                    select_b and any(self.image_check(picture) for picture in select_pictures[:3])):
                 return "black_comment", "POKEMON_ZA_TEXT_BLACK_COMMENT"
             active_pictures = ["POKEMON_ZA_BATTLE_ACTIVE_LEVEL"]
             if guri_select_defeat_state:
@@ -24732,16 +27726,38 @@ class ZA_story_Base(ImageProcPythonCommand):
             matched_select = next((
                 picture for picture in select_pictures
                 if self.image_check(picture)), None)
-            if matched_select is not None:
+            if matched_select is not None and select_b:
+                # 36回目（条件208）: select_b（戻した後の4択で終わる after）の間は、1〜3択の見本に A を押さない
+                # 37回目（確認役 36回目の指摘・条件215。相談の結果）: その画面がカーソルの動いた4択かを、選ばずに確かめる（十字の上で
+                # 1番目へ寄せて4択の見本を見る。_ZA_story_choice_up_probe）。4択なら終わりの絵として止まる（CANARI_39 が下3回＋A で
+                # 選ぶ）。確かめている途中（上へ動いた）は何も送らない。4択でなければ36回目どおり B（会話の見本の誤一致は B で送れる）
+                probe_up = getattr(self, "_ZA_story_choice_up_probe", None)
+                probe = (probe_up(battle_flow_key or outcome_key or "after", "after")
+                         if callable(probe_up) else "no")
+                if probe == "found" and "POKEMON_ZA_4_SELECT" in tuple(endpictures or ()):
+                    return "endpicture", "POKEMON_ZA_4_SELECT"
+                # 38回目（条件224）: 位置を読めない（"unsure"）回は何も送らない
+                # 39回目（確認役 38回目の指摘・条件228・230。相談の結果）: カーソルを元の位置へ戻した（"no"）・戻せずあきらめた
+                # （"giveup"。4択の画面の B は、何もしない・問い直す・最後の項目を選ぶのどれでも目当て以外を選ばない）時の B も、
+                # 効きを確かめながら送る（変わらない B が続いたら止める。_ZA_story_after_blind_b）
+                button = (self._ZA_story_after_blind_b(battle_flow_key or outcome_key or "after", pause_on_weak=False)
+                          if probe in ("no", "giveup") else None)
+            elif matched_select is not None:
                 button = Button.A
             elif any(self.image_check(
                     picture) for picture in a_click_pictures):
                 button = Button.A
+            elif select_b:
+                # 39回目（確認役 38回目の指摘・条件230。相談の結果）: 戻した after で見本の当たらない画面は、選択肢の本物の位置に
+                # 見本が弱く当たる間は B を送らず読み直し、効きの無い B（選択肢の列と会話の枠が変わらない）が続いたら B を止める
+                # （38回目は約0.5秒おきに B を送り続け、止まるのは1200秒の時間切れだけだった）
+                button = self._ZA_story_after_blind_b(battle_flow_key or outcome_key or "after")
             else:
                 button = Button.B
-            self.pressRep(
-                button, repeat=1, duration=0.15,
-                wait=0.0, interval=0.1)
+            if button is not None:
+                self.pressRep(
+                    button, repeat=1, duration=0.15,
+                    wait=0.0, interval=0.1)
             self.wait(wait_time)
             if screen_state is not None:
                 return "screen_pending", ""
@@ -24753,8 +27769,11 @@ class ZA_story_Base(ImageProcPythonCommand):
                     # SELECTを各Step周回で1回ずつ累計する。
                     return "guri_select_defeat", select_return
 
-    def _ZA_story_battle_stray_after_return(self, battle_flow_key, stray_return, prg_ret):
-        """会話を送る前に始まった（目当てとは別の相手の）戦闘の後は、次へ進まず対戦前へ戻る。"""
+    def _ZA_story_battle_stray_after_return(self, battle_flow_key, stray_return, prg_ret, end_pictures=()):
+        """会話を送る前に始まった（目当てとは別の相手の）戦闘の後は、次へ進まず対戦前へ戻る。
+        27回目（確認役 26回目の指摘・条件166）: end_pictures は after の終わりの絵。戻しの上限の記録に覚える。
+        28回目（確認役 27回目の指摘・問題1・3）: 覚えるのは目当ての戦闘の後にだけ出るもの（4択）だけ。戻した戦闘前がそれを見たら
+        A を押さず after の進む先へ渡す（_ZA_story_battle_before_end_picture_next）。入口アイコンは覚えない（結果にしない）。"""
         if not stray_return:
             return prg_ret
         message = "[BATTLE_STRAY] {}: stray battle finished -> back to {} (not {})".format(
@@ -24763,7 +27782,834 @@ class ZA_story_Base(ImageProcPythonCommand):
         trace = getattr(self, "_za_trace", None)
         if callable(trace):
             trace(message)
+        # 24回目（確認役 23回目の指摘・相談の結果）: 戻った戦闘前には上限を付ける（目当ての1戦を stray と取り違えて勝った後、
+        # もう勝った相手を探し続けない。戦闘前にいた合計600秒で次の Step へ）
+        watch_start = getattr(self, "_ZA_story_battle_return_watch_start", None)
+        if callable(watch_start):
+            watch_start(battle_flow_key, prg_ret, "stray")
+            watches = getattr(self, "_za_story_battle_return_watch", None)
+            watch = watches.get(str(battle_flow_key)) if isinstance(watches, dict) else None
+            target_only = getattr(self, "ZA_STORY_BATTLE_TARGET_ONLY_END_PICTURES", frozenset())
+            own_ends = tuple(picture for picture in tuple(end_pictures or ()) if picture in target_only)
+            if own_ends and isinstance(watch, dict):
+                watch["end_pictures"] = own_ends   # 27回目・28回目（4択だけ）
         return stray_return
+
+    def _ZA_story_battle_before_end_picture_next(self, battle_flow_key, picture, noprg_ret):
+        """28回目（確認役 27回目の指摘・問題3。相談の結果）: 戻した戦闘前で、その戦闘の after の終わりの絵のうち目当ての戦闘の
+        後にだけ出るもの（ZA_STORY_BATTLE_TARGET_ONLY_END_PICTURES。CANARI_38 の4択）を見た時に呼ぶ。目当ての1戦は済んでいる
+        ので、戦闘の Step・after を通さず（戦闘の Step は選択肢に A を押す）、戻しの上限の記録の進む先（after の進む先
+        CANARI_39。そこで4番目を選ぶ）へ渡す。結果は書かない（目当ての1戦の結果は戻す前に書いた）。記録が無ければ戦闘前に留まる。"""
+        watches = getattr(self, "_za_story_battle_return_watch", None)
+        watch = watches.get(str(battle_flow_key)) if isinstance(watches, dict) else None
+        next_ret = watch.get("next") if isinstance(watch, dict) else None
+        # 38回目（確認役 37回目の指摘・条件223）: 4択を確かめた時刻を残す（ここは結果を書かないので、CANARI_39 の出口の跡に使えなかった）
+        self._ZA_story_end_picture_evidence(battle_flow_key, picture, "before")
+        if not next_ret:
+            return noprg_ret
+        message = ("[BATTLE_FLOW] {}: {} (shown only after the target battle) after going back -> {} "
+                   "(no A here; the target battle was already fought)").format(battle_flow_key, picture, next_ret)
+        print(message)
+        trace = getattr(self, "_za_trace", None)
+        if callable(trace):
+            trace(message)
+        self._ZA_story_battle_return_watch_stop(battle_flow_key)
+        self._ZA_story_battle_flow_reset(battle_flow_key, "end_picture_after_back")
+        return next_ret
+
+    def _ZA_story_battle_before_end_picture_confirm(self, picture):
+        """29回目（確認役 28回目の指摘・問題3・4。相談の結果）: 戻した戦闘前で、記録の終わりの絵（CANARI_38 の4択）が、0.4秒あけて
+        2回続けて当たるか（開き切るのを待つ。戦闘ログの帯などの1コマの誤検知 F096 で止まらない）。"""
+        return self._ZA_story_battle_before_end_picture_look(picture) == "confirmed"
+
+    def _ZA_story_battle_before_end_picture_look(self, picture):
+        """30回目（確認役 29回目の指摘・問題2・3。相談の結果）: 記録の終わりの絵（CANARI_38 の4択）を0.4秒あけて2回見る。
+        2回とも当たった＝"confirmed"、1回目だけ当たった＝"once"（開く途中・閉じる途中・1コマの誤検知）、1回目に当たらない＝""。"""
+        if not self.image_check(picture):
+            return ""
+        self.wait(0.4)
+        return "confirmed" if self.image_check(picture) else "once"
+
+    def _ZA_story_battle_before_end_picture_decide(self, battle_flow_key, picture, hard_field_visible, first_hit=False,
+                                                   level_wait_limit=None):
+        """30回目（確認役 29回目の指摘・問題2・3。相談の結果）: 戻した戦闘前で、記録の終わりの絵（4択）をどう扱うか。
+        "end": 4択とみて after の進む先へ渡す（2回続けて当たった）。
+        "wait": この回は A・B・移動・十字キーを送らない（1回だけ当たった。開く途中・閉じる途中・1コマの誤検知）。
+        "": 4択でない（当たらない）。
+        1回だけ当たる回が ZA_STORY_BATTLE_END_PICTURE_ONCE_LIMIT 回（5回）続いたら見送りをやめる（ぼけで片方だけ外れ続け、何も
+        送らないまま止まらない）: FIELD が見えなければ4択とみて渡し、FIELD が見えていれば4択でないとみて今までどおり。
+        31回目（確認役 30回目の指摘・問題4）: 戦闘の Lv（POKEMON_ZA_BATTLE_ACTIVE_LEVEL）が映る間は4択でないとみる（見ない・数えない・
+        続いた数も消す。4択は目当ての戦闘の後にだけ出る。戦闘ログの帯の誤一致で渡し、目当ての戦闘をしないまま CANARI_39 で待ち
+        続けない）。5回続いた時も、戦闘の Lv が映っていれば4択でないとみる。
+        first_hit: 呼び出し側がこの絵を先に見て当たっていた（ここの1回目に外れても「1回だけ当たった」に数える）。
+        level_wait_limit（33回目。戦闘前だけが渡す）: 戦闘の Lv と同時に2回続けて当たり何も送らない回がこの回数続いたら、4択でない
+        （""）とみる（戦闘の Step へ渡り、戦闘の Step の見張りが最初の A の前に見直す）。"""
+        streaks = getattr(self, "_za_story_end_picture_once", None)
+        if not isinstance(streaks, dict):
+            streaks = self._za_story_end_picture_once = {}
+        key = str(battle_flow_key)
+        # 31回目（確認役 30回目の指摘・問題4）: 戦闘の Lv が映る間は4択でない（見ない・数えない・続いた数も消す）
+        # 32回目（確認役 31回目の指摘・問題4。相談の結果）: 戦闘の Lv が映る間も記録の4択を見る。2回続けて当たれば（本物の4択と Lv の
+        # 誤一致が同時に映る）戦闘の始まりとみず、この回は何も送らない（"wait"。戻しの記録も消さない。続けば戻した戦闘前の上限
+        # 600秒で after の進む先へ渡る）。1回だけ当たる・当たらない時は31回目どおり4択でない（数えない・続いた数も消す）
+        level_visible = self.image_check("POKEMON_ZA_BATTLE_ACTIVE_LEVEL")
+        seen = self._ZA_story_battle_before_end_picture_look(picture)
+        if first_hit and not seen:
+            seen = "once"
+        with_level = getattr(self, "_za_story_end_picture_with_level", None)
+        if not isinstance(with_level, dict):
+            with_level = self._za_story_end_picture_with_level = {}
+        if level_visible:
+            streaks.pop(key, None)
+            if seen != "confirmed":
+                with_level.pop(key, None)
+                return ""
+            # 33回目（確認役 32回目の指摘・問題4。相談の結果「案4A」）: 戦闘前では、この回が続いたら戦闘の始まりとみる（4択が戦闘の
+            # 画面に誤一致し続けて、戦わないまま CANARI_39 へ渡らない。戦闘の Step の見張りが最初の A の前に4択を見直す）
+            count = with_level[key] = int(with_level.get(key) or 0) + 1
+            trace = getattr(self, "_za_trace", None)
+            if count == 1:
+                message = ("[BATTLE_FLOW] {}: {} and the battle level are both seen after going back "
+                           "-> not the battle start; send nothing and look again").format(battle_flow_key, picture)
+                print(message)
+                if callable(trace):
+                    trace(message)
+            if level_wait_limit and count >= int(level_wait_limit):
+                with_level.pop(key, None)
+                message = ("[BATTLE_FLOW] {}: {} and the battle level seen together {} times in a row after going back "
+                           "-> take it as the battle start (the battle step looks at the choice again before any A)").format(
+                               battle_flow_key, picture, count)
+                print(message)
+                if callable(trace):
+                    trace(message)
+                return ""
+            return "wait"
+        with_level.pop(key, None)
+        if seen == "confirmed":
+            streaks.pop(key, None)
+            return "end"
+        if seen != "once":
+            streaks.pop(key, None)
+            return ""
+        count = streaks[key] = int(streaks.get(key, 0) or 0) + 1
+        limit = int(getattr(self, "ZA_STORY_BATTLE_END_PICTURE_ONCE_LIMIT", 5) or 5)
+        if count < limit:
+            return "wait"
+        streaks.pop(key, None)
+        battle_level_visible = (not hard_field_visible) and self.image_check("POKEMON_ZA_BATTLE_ACTIVE_LEVEL")
+        message = ("[BATTLE_FLOW] {}: {} matched only once {} times in a row at the battle entry after going back -> {}").format(
+            battle_flow_key, picture, count,
+            "FIELD is visible, not the choice (go on as before)" if hard_field_visible
+            else "battle level is visible, not the choice (go on as before)" if battle_level_visible
+            else "take it as the choice")
+        print(message)
+        trace = getattr(self, "_za_trace", None)
+        if callable(trace):
+            trace(message)
+        return "" if (hard_field_visible or battle_level_visible) else "end"
+
+    def _ZA_story_battle_end_guard_drop(self, battle_flow_key, state, seconds, why):
+        """37回目（確認役 36回目の指摘・条件213）: 戦闘の Step の記録の4択の見張りをやめる（見張りの項目と、記録の4択の2つの数を消し、
+        記録に残す）。この後は今までどおり戦う（選択肢の分かれも今までどおり A）。"""
+        for name in ("back_end_guard", "back_end_guard_since", "back_end_guard_noted",
+                     "back_end_nodisplay_since",
+                     "back_end_display_at", "back_end_display_noted", "back_end_select_noted"):
+            state.pop(name, None)
+        for counts_name in ("_za_story_end_picture_with_level", "_za_story_end_picture_once"):
+            counts = getattr(self, counts_name, None)
+            if isinstance(counts, dict):
+                counts.pop(str(battle_flow_key), None)
+        message = ("[BATTLE_FLOW] {}: the choice guard ran {:.0f}s since the choice was first seen in the battle step ({}) "
+                   "-> stop looking at it and go on with the battle").format(battle_flow_key, float(seconds), why)
+        print(message)
+        trace = getattr(self, "_za_trace", None)
+        if callable(trace):
+            trace(message)
+
+    def _ZA_story_end_picture_evidence(self, battle_flow_key, picture, where):
+        """38回目（確認役 37回目の指摘・条件223。Fable（推論「低」）の勧めを元にした）: 目当ての戦闘の後にだけ出る終わりの絵のうち
+        4択の見本（POKEMON_ZA_4_SELECT）を確かめて止まった・渡した時刻を、勝ち負けの記録とは別に残す（CANARI_39 の出口が
+        「Canari 戦を済ませた跡」に使う）。勝ち負けの記録は、20秒以内の同じ結果を捨てる・同じ1戦の不明を after が書き直さない・
+        戦闘前の渡しが何も書かない、のため跡に使えない回があった。1〜3択の見本は誤一致が多いので跡にしない。
+        ゲームを戻した時刻（_za_story_game_reset_at・_za_canari39_reset_at）より前の跡は、CANARI_39 の出口が使わない。"""
+        if str(picture) != "POKEMON_ZA_4_SELECT":
+            return
+        if str(picture) not in (getattr(self, "ZA_STORY_BATTLE_TARGET_ONLY_END_PICTURES", None) or ()):
+            return
+        records = getattr(self, "_za_story_end_picture_seen_at", None)
+        if not isinstance(records, dict):
+            records = self._za_story_end_picture_seen_at = {}
+        records[str(battle_flow_key)] = time.monotonic()
+        message = "[BATTLE_FLOW] {}: {} confirmed at {} -> kept as the sign that the target battle was done".format(
+            battle_flow_key, picture, where)
+        print(message)
+        trace = getattr(self, "_za_trace", None)
+        if callable(trace):
+            trace(message)
+
+    def _ZA_story_battle_step_end_picture_guard(self, battle_flow_key, state, noprg_ret, sleeptime):
+        """32回目（確認役 31回目の指摘・問題4。相談の結果）: 戻した戦闘前から始まった1戦（戻しの記録に4択があった。戦闘の始まりに
+        state["back_end_guard"] へ移す）の戦闘の Step の始めに呼ぶ。最初の A の前に記録の4択を1度見て、当たれば A も攻撃も送らない。
+        - 2回続けて当たり戦闘の Lv が無い（本物の4択。5回続く1回だけの当たりも戦闘前と同じ）: 戦闘前と同じく after の進む先
+          （CANARI_39）へ渡す（A で選ばない。結果は不明と書く）。
+        - Lv と同時に2回続けて当たる: この回は A も攻撃も送らない。
+        - 33回目（確認役 32回目の指摘・問題3。相談の結果）: Lv と1回だけ当たる・当たらない回は今までどおり戦う（None。32回目は
+          送らなかった）。時計は最初に当たった時から数え（外れても消さない）、ZA_STORY_BATTLE_RETURN_BEFORE_LIMIT（600秒）たったら
+          見るのをやめて今までどおり戦う（CANARI_39 へは渡さない。戦闘ログの帯の誤一致で戦わないままにしない）。見張りは勝った（結果を
+          見た）・負けた・戦闘前へ戻った時に消す（戻した直後の1戦だけに使う）。
+        結果を見た後は None。"""
+        import time
+        guard = state.get("back_end_guard")
+        if not isinstance(guard, dict) or state.get("result_seen"):
+            return None
+        picture = next((p for p in tuple(guard.get("pictures") or ()) if self.image_check(p)), None)
+        if picture is None:
+            state.pop("back_end_nodisplay_since", None)   # 35回目: 4択が外れたら、表示の無い時間を数え直す
+            # 33回目: 外れても時計を消さない（最初に当たった時から数える）
+            # 37回目（確認役 36回目の指摘・条件219。35回目の相談の結果を残す）: 外れの回に「1回だけ」の数（_za_story_end_picture_once）も
+            # 消さない（ぼけで片方だけ外れ続ける本物の4択を、外れを挟んでも5回で4択とみるため）。戦闘中の4択の誤一致で渡す方は、
+            # 36回目の表示の確かめ（戦闘中の表示が今見えるか5秒以内に見えていれば渡さない）で防ぐ
+            # 37回目（確認役 36回目の指摘・条件213）: 外れの回も、最初に当たった時から ZA_STORY_BATTLE_RETURN_BEFORE_LIMIT（600秒）たったら
+            # 見張りをやめる（4択が一度当たった後に4択の見本の当たらない画面が続くと、600秒の打ち切りを見る時が来なかった）
+            since_miss = state.get("back_end_guard_since")
+            limit_miss = float(getattr(self, "ZA_STORY_BATTLE_RETURN_BEFORE_LIMIT", 600.0) or 600.0)
+            if since_miss is not None and time.monotonic() - float(since_miss) >= limit_miss:
+                self._ZA_story_battle_end_guard_drop(
+                    battle_flow_key, state, time.monotonic() - float(since_miss), "the choice not seen this time")
+            return None
+        now = time.monotonic()
+        since = state.get("back_end_guard_since")
+        if since is None:
+            since = state["back_end_guard_since"] = now
+        decide_end = getattr(self, "_ZA_story_battle_before_end_picture_decide", None)
+        decision = (decide_end(battle_flow_key, picture, False, first_hit=True)
+                    if callable(decide_end) else "")
+        trace = getattr(self, "_za_trace", None)
+        # 34回目（確認役 33回目の指摘・問題2（条件188 が崩れた）。相談の結果「案2A」）: Lv と4択が2回続けて当たった回（"wait"）は、
+        # 戦闘中の表示（逃げるの印・相手のボールの列）も見る。この1戦で表示を見ておらず、続けて見ても無ければ本物の4択（手持ちの Lv が
+        # 重なった）とみて、A を押さず after の進む先（CANARI_39）へ渡す（600秒後に攻撃の A が4択の1番目を選ばない）。表示があれば
+        # 戦闘として今までどおり（600秒で見るのをやめて戦う）
+        # 35回目（確認役 34回目の指摘・問題1・条件201。相談の結果）: 変えるのは「Lv と4択が2回続けて当たった」"wait" だけ（Lv が無く
+        # 4択が1回だけ当たった "wait" は33回目どおり5回続くまで渡さない）。表示の無い状態が ZA_STORY_BATTLE_END_PICTURE_NODISPLAY_SECONDS
+        # （8秒）続いた時だけ渡す（戦闘の始まりは表示が Lv より0.5〜1秒遅れて出る）。4択か Lv が外れた・表示を見たら数え直す
+        absent = getattr(self, "_ZA_story_battle_display_absent", None)
+        with_level = (getattr(self, "_za_story_end_picture_with_level", None) or {}).get(str(battle_flow_key))
+        nodisplay_end = False   # 36回目: 下の8秒の保留で決めた "end"（その回に表示が無いことを見ている）
+        if (decision == "wait" and with_level and not state.get("battle_display_seen")
+                and callable(absent) and absent()):
+            nodisplay_since = state.get("back_end_nodisplay_since")
+            if nodisplay_since is None:
+                nodisplay_since = state["back_end_nodisplay_since"] = now
+            hold = float(getattr(self, "ZA_STORY_BATTLE_END_PICTURE_NODISPLAY_SECONDS", 8.0) or 8.0)
+            if now - float(nodisplay_since) >= hold:
+                message = ("[BATTLE_FLOW] {}: {} with the battle level, but no battle display (escape mark / ball row) "
+                           "for {:.0f}s in the battle step -> take it as the choice").format(
+                               battle_flow_key, picture, now - float(nodisplay_since))
+                print(message)
+                if callable(trace):
+                    trace(message)
+                decision = "end"
+                nodisplay_end = True
+        else:
+            state.pop("back_end_nodisplay_since", None)
+        # 36回目（確認役 35回目の指摘・問題5・条件210。相談の結果）: Lv が無い回に4択が2回続けて当たった（1回だけの当たりが5回続いた）
+        # "end" も、戦闘中の表示（逃げるの印・相手のボールの列）が今見えるか、ZA_STORY_BATTLE_END_PICTURE_DISPLAY_RECENT_SECONDS（5秒）
+        # 以内に見えていれば渡さず、この回は何も送らない（戦闘中に Lv が1コマ外れた回の4択の誤一致で、戦闘を飛ばして CANARI_39 へ
+        # 渡さない。表示は演出中に一瞬消える。クリア回の勝ち負けの場面の画面627枚では、表示は戦闘の後の画面209枚で一度も当たらない）。
+        # 表示を最後に見た時刻は、ここと戦闘の Step の上限の見張り（_ZA_story_battle_step_partner_field_limit）が付ける
+        if decision == "end" and not nodisplay_end and callable(absent) and not absent():
+            state["back_end_display_at"] = time.monotonic()
+        shown_at = state.get("back_end_display_at")
+        recent = float(getattr(self, "ZA_STORY_BATTLE_END_PICTURE_DISPLAY_RECENT_SECONDS", 5.0) or 5.0)
+        if decision == "end" and shown_at is not None and time.monotonic() - float(shown_at) < recent:
+            if not state.get("back_end_display_noted"):
+                state["back_end_display_noted"] = True
+                message = ("[BATTLE_FLOW] {}: {} matched in the battle step, but the battle display (escape mark / ball row) "
+                           "was seen {:.1f}s ago -> not the choice; send nothing this time").format(
+                               battle_flow_key, picture, time.monotonic() - float(shown_at))
+                print(message)
+                if callable(trace):
+                    trace(message)
+            decision = "wait"
+            state.pop("back_end_nodisplay_since", None)
+        limit = float(getattr(self, "ZA_STORY_BATTLE_RETURN_BEFORE_LIMIT", 600.0) or 600.0)
+        # 33回目（確認役 32回目の指摘・問題3。相談の結果）: 最初に当たった時から600秒たったら、見るのをやめて今までどおり戦う
+        # （32回目は4択が2回続けて当たれば CANARI_39 へ渡していた。戦わないまま4択待ちへ渡す方が止まりやすい）
+        if decision != "end" and now - float(since) >= limit:
+            for name in ("back_end_guard", "back_end_guard_since", "back_end_guard_noted",
+                         "back_end_nodisplay_since",   # 35回目
+                         "back_end_display_at", "back_end_display_noted", "back_end_select_noted"):   # 36回目
+                state.pop(name, None)
+            # 36回目（確認役 35回目の指摘・問題7・条件211）: 見るのをやめる時も、記録の4択の2つの数を消す（次の戦闘前へ持ち越さない）
+            for counts_name in ("_za_story_end_picture_with_level", "_za_story_end_picture_once"):
+                counts = getattr(self, counts_name, None)
+                if isinstance(counts, dict):
+                    counts.pop(str(battle_flow_key), None)
+            message = ("[BATTLE_FLOW] {}: {} kept matching for {:.0f}s since it was first seen in the battle step "
+                       "-> stop looking at it and go on with the battle").format(
+                           battle_flow_key, picture, now - float(since))
+            print(message)
+            if callable(trace):
+                trace(message)
+            return None
+        # 33回目（確認役 32回目の指摘・問題3）: 4択でない（Lv と1回だけ当たる・当たらない）回は今までどおり戦う
+        if decision not in ("end", "wait"):
+            return None
+        if decision == "end" and guard.get("next"):
+            next_ret = guard["next"]
+            message = ("[BATTLE_FLOW] {}: {} (shown only after the target battle) in the battle step after going back "
+                       "-> {} (no A here)").format(battle_flow_key, picture, next_ret)
+            print(message)
+            if callable(trace):
+                trace(message)
+            note = getattr(self, "ZA_battle_outcome_note", None)
+            if callable(note):
+                note(None, "unknown", "target_only_end_picture_in_battle_step", key=battle_flow_key)
+            self._ZA_story_end_picture_evidence(battle_flow_key, picture, "battle_step_guard")   # 38回目（条件223）
+            # 35回目（確認役 34回目の指摘・問題4・条件205）: 記録の4択の2つの数（Lv と同時の回数・1回だけの回数）も消す（同じ実行で
+            # 戦闘前へ戻され直した時に、3回の待ち・5回の続きへ早く届かない）
+            for counts_name in ("_za_story_end_picture_with_level", "_za_story_end_picture_once"):
+                counts = getattr(self, counts_name, None)
+                if isinstance(counts, dict):
+                    counts.pop(str(battle_flow_key), None)
+            self._ZA_story_battle_flow_reset(battle_flow_key, "end_picture_in_battle_step")
+            return next_ret
+        if not state.get("back_end_guard_noted"):
+            state["back_end_guard_noted"] = True
+            message = ("[BATTLE_FLOW] {}: {} seen in the battle step after going back -> no A nor attack "
+                       "this time").format(battle_flow_key, picture)
+            print(message)
+            if callable(trace):
+                trace(message)
+        self.wait(max(0.1, float(sleeptime)))
+        return noprg_ret
+
+    def _ZA_story_battle_target_a_mark(self, before_state):
+        """29回目（確認役 28回目の指摘・問題1・2。相談の結果「案 Y」）: 前の Step が目当ての相手を確かめて A を押した時刻を、
+        戦闘前の Step 名ごとに覚える（OUT_HOTEL_Z_82・GURI_138 が呼ぶ）。戦闘前が入った時に自分の状態へ移す。ゲームを戻した・
+        Commands を始め直した・Step のエラーから立て直した時は消す。"""
+        import time
+        marks = getattr(self, "_za_story_battle_target_a", None)
+        if not isinstance(marks, dict):
+            marks = self._za_story_battle_target_a = {}
+        marks[str(before_state)] = time.monotonic()
+
+    def _ZA_story_battle_target_a_take(self, before_state, state):
+        """29回目: 前の Step が覚えた目当てへの A の時刻を、戦闘前の状態へ移す（1回だけ）。"""
+        marks = getattr(self, "_za_story_battle_target_a", None)
+        if isinstance(marks, dict) and str(before_state) in marks:
+            state["target_a_at"] = marks.pop(str(before_state))
+            state["target_a_free"] = 0
+
+    def _ZA_story_battle_target_a_pressed(self, state):
+        """29回目: 戦闘前が話しかけの印で A を押した（目当ての相手へ近づいて押した A）。"""
+        import time
+        state["target_a_at"] = time.monotonic()
+        state["target_a_free"] = 0
+        # 30回目（確認役 29回目の指摘・問題4）: 負けた後の入り直しで入口アイコンを結果にしない間は、話しかけた回数を数える
+        # （_ZA_story_battle_defeat_marker_wait。話しかけても戦闘が始まらなければ、もう勝った相手とみる）
+        if state.get("defeat_marker_since") is not None:
+            state["defeat_marker_talks"] = int(state.get("defeat_marker_talks") or 0) + 1
+
+    def _ZA_story_battle_target_a_free(self, state):
+        """29回目: 戦闘前が動ける画面（FIELD・話しかけの印）を見た。A の後の1回目は、会話の終わりから戦闘の始まりまでの一瞬の
+        こともあるので数えるだけ。2回目からは、その A の印を使わない（動ける間に別の相手が挑んでくることがある）。"""
+        if state.get("target_a_at") is not None:
+            state["target_a_free"] = int(state.get("target_a_free") or 0) + 1
+
+    def _ZA_story_battle_target_a_judge(self, battle_flow_key, before_state, state):
+        """29回目: 会話を見ないまま始まった戦闘が、目当てへの A が始めた1戦か（案 Y）。印はここで使い切る。判断（A からの秒・
+        A の後に動ける画面を見た回数）を記録に残す。"""
+        import time
+        target_a_at = state.pop("target_a_at", None)
+        free = int(state.pop("target_a_free", 0) or 0)
+        limit = float(getattr(self, "ZA_STORY_BATTLE_TARGET_A_SECONDS", 0.0) or 0.0)
+        age = None if target_a_at is None else max(0.0, time.monotonic() - float(target_a_at))
+        target = bool(age is not None and age <= limit and free <= 1)
+        if age is None:
+            evidence = "no A to the target"
+        else:
+            evidence = "A to the target {:.0f}s ago (limit {:.0f}s), free screens after the A {}".format(
+                age, limit, free)
+        message = "[BATTLE_STRAY] {}: battle without a comment at {}: {} -> {}".format(
+            battle_flow_key, before_state, evidence,
+            "the target battle started by that A, not a stray battle" if target else "a stray battle")
+        print(message)
+        trace = getattr(self, "_za_trace", None)
+        if callable(trace):
+            trace(message)
+        return target
+
+    def _ZA_story_battle_defeat_was_intentional(self, battle_flow_key, state):
+        """31回目（確認役 30回目の指摘・問題1。相談の結果）: 直前の負けが主画面のわざと負け（BATTLE_DEBUG）か。負けた1戦の始まりには
+        わざと負けが済んでおらず（debug_done_at_start が False）、今は済んでいる。わざと負けを済ませる処理と負けの記録の順番に
+        よらないよう、使う時に見る（負けてから次の戦闘が始まるまでは、1戦の始まりの印は変わらない）。"""
+        if not bool(getattr(self, "BATTLE_DEBUG", False)):
+            return False
+        if state.get("debug_done_at_start") is not False:
+            return False
+        # 32回目（確認役 31回目の指摘・問題3。相談の結果）: わざと負けを240秒であきらめた1戦（GIVEUP_TIMEOUT）の負けは、わざと負けで
+        # ない（普通に戦った1戦の負け・取り違え）。済みの印（_za_battle_debug_completed）はそのまま残す（次の1戦でまたわざと負けに
+        # 入らない）。変えるのは「直後は歩いてよい」の判断だけ
+        debug_states = getattr(self, "_za_battle_debug_states", None)
+        debug_state = debug_states.get(str(battle_flow_key)) if isinstance(debug_states, dict) else None
+        if isinstance(debug_state, dict) and debug_state.get("defeat_picture") == "GIVEUP_TIMEOUT":
+            return False
+        return str(battle_flow_key) in (getattr(self, "_za_battle_debug_completed", None) or ())
+
+    def _ZA_story_battle_defeat_long_note(self, battle_flow_key, state, noprg_ret):
+        """31回目（確認役 30回目の指摘・問題1。相談の結果「案Q は記録用にだけ」）: 負けた後の入り直し（次の戦闘が始まるまで）で、
+        負けた時から ZA_STORY_BATTLE_DEFEAT_MARKER_MAX_SECONDS（1200秒）たっても戦闘が始まらない時に、1回だけ記録に残す。結果には
+        しない（近づき続ける。建物の中から after へ渡す道は作らない）。"""
+        defeat_at = state.get("defeat_at")
+        if not state.get("entry_after_defeat") or defeat_at is None or state.get("defeat_long_noted"):
+            return False
+        elapsed = time.monotonic() - float(defeat_at)
+        if elapsed < float(getattr(self, "ZA_STORY_BATTLE_DEFEAT_MARKER_MAX_SECONDS", 1200.0) or 1200.0):
+            return False
+        state["defeat_long_noted"] = True
+        message = ("[BATTLE_FLOW] {}: no battle for {:.0f}s after a defeat at {} (entry icon {}) "
+                   "-> keep approaching the EVENT (not a result)").format(
+                       battle_flow_key, elapsed, noprg_ret,
+                       "seen" if state.get("defeat_marker_since") is not None else "not seen")
+        print(message)
+        trace = getattr(self, "_za_trace", None)
+        if callable(trace):
+            trace(message)
+        return True
+
+    def _ZA_story_battle_defeat_relay_check(self, battle_flow_key, state, noprg_ret, prg_ret=None):
+        """32回目（確認役 31回目の指摘・問題1。相談の結果）: 戦闘前の始めに呼ぶ。負けた後の入り直しで、負けた時から
+        ZA_STORY_BATTLE_DEFEAT_MARKER_MAX_SECONDS（1200秒）たっても戦闘が始まらない時と、中継の後に戦闘前にいた合計が同じ秒数になった
+        時（別の Step を通った間・2分を超えた間は足さない。戻した後の上限と同じ数え方）は、中継（_ZA_story_battle_defeat_relay）の
+        Step を返す。それ以外は None。Z_83 の歩かない待ちの間は見ない（受け入れの時計で抜ける）。戻し先の無い戦闘前は31回目どおり
+        記録だけ（_ZA_story_battle_defeat_long_note）。"""
+        import time
+        if state.get("icon_no_walk"):
+            return None
+        now = time.monotonic()
+        limit = float(getattr(self, "ZA_STORY_BATTLE_DEFEAT_MARKER_MAX_SECONDS", 1200.0) or 1200.0)
+        relays = getattr(self, "_za_story_battle_defeat_relays", None)
+        record = relays.get(str(battle_flow_key)) if isinstance(relays, dict) else None
+        why = None
+        if state.get("entry_after_defeat") and state.get("defeat_at") is not None:
+            elapsed = now - float(state["defeat_at"])
+            if elapsed >= limit:
+                why = "no battle for {:.0f}s after a defeat".format(elapsed)
+        elif isinstance(record, dict):
+            change_seq = int(getattr(self, "_za_story_dispatch_change_seq", 0) or 0)
+            last = record.get("last")
+            if (last is not None and record.get("seq") == change_seq
+                    and now - float(last) <= 120.0):
+                record["total"] = float(record.get("total") or 0.0) + (now - float(last))
+            record["last"] = now
+            record["seq"] = change_seq
+            if float(record.get("total") or 0.0) >= limit:
+                why = "no battle for {:.0f}s at the battle entry after the relay".format(float(record["total"]))
+        if why is None:
+            return None
+        if self._ZA_story_battle_defeat_relay_route(noprg_ret) is None:
+            long_note = getattr(self, "_ZA_story_battle_defeat_long_note", None)
+            if callable(long_note):
+                long_note(battle_flow_key, state, noprg_ret)
+            return None
+        return self._ZA_story_battle_defeat_relay(battle_flow_key, state, noprg_ret, why, prg_ret=prg_ret)
+
+    def _ZA_story_battle_defeat_relay_route(self, before_state):
+        """32回目（確認役 31回目の指摘・問題1。相談の結果）: 負けた後の中継の戻し先 (戻し先 Step, 前処理, 種類, 共通の状態を消すか)。
+        1) この戦闘前の ResetDebug の戻し（OUT_HOTEL_Z_83: ゲームを戻して Z_82 へ）。
+        2) 無ければ、章の表で1つ前の Step の移動の A 待ちの戻しのうち、この戦闘前を保存地点にするもの（GURI_139: GURI_138 の戻しと
+           同じく時刻を変えて GURI_137 へ。カフェの扉の前から入り直す。GURI_139 は ResetDebug から外してある）。
+        どちらも無ければ None。"""
+        state_name = str(before_state)
+        spec_of = getattr(self, "_ZA_story_reset_debug_recovery_spec", None)
+        spec = spec_of(state_name) if callable(spec_of) else None
+        if isinstance(spec, dict) and spec.get("recovery_target"):
+            return (str(spec["recovery_target"]), spec.get("recovery_action", 0),
+                    str(spec.get("recovery_kind") or "battle_before"), bool(spec.get("reset_common")))
+        head = state_name.split("_STORY_", 1)[0]
+        table = getattr(self, "STATE_{}_STORY_FUNCTION".format(head), None) if head.isdigit() else None
+        if isinstance(table, dict) and state_name in table:
+            names = list(table)
+            index = names.index(state_name)
+            route_of = getattr(self, "ZA_story_movement_a_recovery_route", None)
+            if index > 0 and callable(route_of):
+                route = route_of(names[index - 1])
+                if (isinstance(route, tuple) and len(route) >= 4 and route[0]
+                        and str(route[3]) == state_name):
+                    return (str(route[0]), int(route[1]), "movement_a", bool(route[2]))
+        return None
+
+    def _ZA_story_battle_candidate_field_timeout(self, battle_flow_key, state, prg_ret):
+        """34回目（ユーザー 12/15「ストーリークリア動作に影響なければいれてよい」・条件195・196。Fable（推論「低」）の案C）: 戦闘前が
+        結果の候補（入口アイコン・戦闘後の白い会話など）にして戦闘の Step へ渡した後、戦闘の Step がその印を見られず FIELD だけを見て
+        戦闘前へ戻すと、戦闘前は結果の候補の間は目的地へ近づかず入力も送らないので、止まり続けていた（模擬で1500秒・入力0）。
+        結果の候補のまま FIELD だけが ZA_STORY_BATTLE_CANDIDATE_FIELD_SECONDS（60秒）続いたら、受け入れた印（candidate_field_timeout）
+        を付けて戦闘の Step へ渡す（戦闘の Step は不明と書き after へ進む。勝ちとは書かない）。FIELD 以外を見たら計時を消す（呼出元・
+        印を付ける関数で段階が変わった時）。戦闘前が FIELD だけを見た回の間が ZA_STORY_BATTLE_CANDIDATE_FIELD_GAP（20秒）より空いたら
+        数え直す（その間に戦闘の Step が HELP・選択肢などを扱っていた）。
+        使わない時: この1戦で戦闘を見た・負けた後の入り直し（今までの抜け方: 負けた時から1200秒の中継・受け入れ）・受け入れ済み・
+        戻した戦闘前の上限（600秒）が動いている。真＝渡す Step。"""
+        import time
+        back_pending = getattr(self, "_ZA_story_battle_back_pending", None)
+        if (state.get("phase") != "RESULT_CANDIDATE" or state.get("active_seen")
+                or state.get("entry_after_defeat") or state.get("accepted_without_battle") or not prg_ret
+                or (callable(back_pending) and back_pending(battle_flow_key, state))):
+            state.pop("candidate_field_since", None)
+            state.pop("candidate_field_last", None)
+            return None
+        now = time.monotonic()
+        gap = float(getattr(self, "ZA_STORY_BATTLE_CANDIDATE_FIELD_GAP", 20.0) or 20.0)
+        since = state.get("candidate_field_since")
+        last = state.get("candidate_field_last")
+        state["candidate_field_last"] = now
+        if since is None or last is None or now - float(last) > gap:
+            state["candidate_field_since"] = now
+            return None
+        limit = float(getattr(self, "ZA_STORY_BATTLE_CANDIDATE_FIELD_SECONDS", 60.0) or 60.0)
+        elapsed = now - float(since)
+        if elapsed < limit:
+            return None
+        state.pop("candidate_field_since", None)
+        state.pop("candidate_field_last", None)
+        state["accepted_without_battle"] = "candidate_field_timeout"
+        message = ("[BATTLE_FLOW] {}: FIELD only for {:.0f}s at the battle entry while the result candidate was not seen "
+                   "again (no input) -> take it as the result (unknown, candidate_field_timeout) and go on to {}").format(
+                       battle_flow_key, elapsed, prg_ret)
+        print(message)
+        trace = getattr(self, "_za_trace", None)
+        if callable(trace):
+            trace(message)
+        return prg_ret
+
+    def _ZA_story_battle_defeat_relay(self, battle_flow_key, state, noprg_ret, why, prg_ret=None):
+        """32回目（確認役 31回目の指摘・問題1。相談の結果「ゲームを戻す中継」）: 負けた後の入り直しで戦闘が始まらない時に、既にある
+        戻し先（_ZA_story_battle_defeat_relay_route）へ中継する。戦闘の状態を作り直し（負けた後の入り直しの印・時計も消える＝中継の後は
+        新しい入り直し。建物の中から after へ渡す道は作らない）、戻しの前処理（ゲームを戻す・時刻を変える）を予約して、その Step を
+        返す。回数は戦闘が始まった・結果を受け入れた時に消す（_ZA_story_battle_flow_mark）。戻し先の無い戦闘前は None（呼出元が
+        今までどおり続ける）。
+        33回目（確認役 32回目の指摘・問題1。相談の結果）: 戦闘が始まらないまま ZA_STORY_BATTLE_DEFEAT_RELAY_LIMIT 回（2回）中継しても
+        始まらない時は、止めずに中継の記録を消し、結果の候補（不明）にして戦闘の Step（prg_ret）へ渡す（戦闘の Step は戦闘を見ていない
+        1戦を勝ちと書かず、after は FIELD・終わりの絵で次へ進む。本当の負けだった時は再戦を飛ばす）。prg_ret の無い呼び出しだけ
+        32回目どおり RuntimeError。Z_83 の歩かない待ちの受け入れからは呼ばない（33回目）。"""
+        import time
+        route = self._ZA_story_battle_defeat_relay_route(noprg_ret)
+        if route is None:
+            return None
+        target, action, kind, reset_common = route
+        relays = getattr(self, "_za_story_battle_defeat_relays", None)
+        if not isinstance(relays, dict):
+            relays = self._za_story_battle_defeat_relays = {}
+        key = str(battle_flow_key)
+        record = relays.get(key)
+        count = (int(record.get("count") or 0) if isinstance(record, dict) else 0) + 1
+        limit = int(getattr(self, "ZA_STORY_BATTLE_DEFEAT_RELAY_LIMIT", 2) or 2)
+        trace = getattr(self, "_za_trace", None)
+        first_at = record.get("first_at") if isinstance(record, dict) else None
+        if count > limit:
+            # 33回目（確認役 32回目の指摘・問題1。相談の結果）: 止めない（32回目は RuntimeError で、中継の記録が残るので入り直す
+            # たびに同じ例外になり、約1時間で Step の例外の上限に届いて止まった）。記録を消し、結果の候補（不明）にして戦闘の Step へ
+            relays.pop(key, None)
+            message = ("[BATTLE_FLOW] {}: {} at {}, already relayed {} times without a battle{} -> take it as the result "
+                       "(unknown) and go on to {} (no stop; a real defeat would skip the rematch)").format(
+                           battle_flow_key, why, noprg_ret, count - 1,
+                           "" if first_at is None else " ({:.0f}s since the first relay)".format(
+                               time.monotonic() - float(first_at)),
+                           prg_ret)
+            print(message)
+            if callable(trace):
+                trace(message)
+            if not prg_ret:
+                raise RuntimeError(message)
+            self._ZA_story_battle_flow_mark(battle_flow_key, "RESULT_CANDIDATE", "defeat_relay_limit_before_renda")
+            # 33回目（模擬で発見）: 受け入れた印。戦闘の Step が FIELD だけの画面でも戦闘前へ戻さず次へ進める（戻すと、戦闘前は
+            # 結果の候補の間は目的地へ近づかないので、入力なしで止まり続けた）
+            self._ZA_story_battle_flow_state(battle_flow_key)["accepted_without_battle"] = "defeat_relay_limit_before_renda"
+            return prg_ret
+        relays[key] = {"count": count, "total": 0.0, "last": None, "seq": None,
+                       "first_at": time.monotonic() if first_at is None else first_at}   # 33回目: 記録の経過秒
+        message = ("[BATTLE_FLOW] {}: {} at {} -> relay {}/{} to {} (action {}, {})").format(
+            battle_flow_key, why, noprg_ret, count, limit, target, action, kind)
+        print(message)
+        if callable(trace):
+            trace(message)
+        self._ZA_story_battle_flow_reset(battle_flow_key, "defeat_relay")
+        release = getattr(self, "_ZA_story_release_recovery_controls", None)
+        if callable(release):
+            release("defeat_relay:" + str(noprg_ret))
+        if reset_common:
+            reset_common_state = getattr(self, "_ZA_story_reset_common_navigation_state", None)
+            if callable(reset_common_state):
+                reset_common_state("defeat_relay:" + str(noprg_ret))
+        self._ZA_story_schedule_event_entry_recovery(
+            current_state=noprg_ret, recovery_target=target,
+            recovery_kind=kind, recovery_action=action)
+        return self._ZA_story_event_entry_pending_recovery_step(noprg_ret)
+
+    def _ZA_story_battle_defeat_icon_hold(self, battle_flow_key, state, noprg_ret, prg_ret, sleeptime):
+        """32回目（確認役 31回目の指摘・問題2。相談の結果）: Z_83 の歩かない待ち（負けた後に入口アイコンが2回続けて当たった後）の1回。
+        歩かず A も押さず、入口アイコンを最初に見た時からの受け入れの時計（_ZA_story_battle_defeat_marker_wait と同じ: 600秒かつ
+        話しかけ2回、または1200秒。この待ちでは話しかけないので、待ちの前に2回話しかけていなければ1200秒）だけを見る（映らない回も）。
+        受け入れた時に入口アイコン（ミッション達成も）が映っていれば今までどおり結果の候補にする（戦闘の Step は不明と書き after へ）。
+        33回目（確認役 32回目の指摘・問題2。相談の結果「案2B」）: 受け入れの時に0.4秒あけて最大3回見る。映っていなくても中継（ゲームを
+        戻す）せず結果の候補（不明）にする（待ちに入る時に2回続けて見ている。勝った後のオートセーブへ戻ると Z_82 の話しかけの A が
+        出ず、ゲームを戻すのを上限なく繰り返すおそれがあるので。記録は「映らないまま受け入れた」と分ける）。"""
+        import time
+        since = state.get("defeat_marker_since")
+        if since is None:
+            since = state["defeat_marker_since"] = time.monotonic()
+        elapsed = time.monotonic() - float(since)
+        talks = int(state.get("defeat_marker_talks") or 0)
+        limit = float(getattr(self, "ZA_STORY_BATTLE_RETURN_BEFORE_LIMIT", 600.0) or 600.0)
+        hard_limit = float(getattr(self, "ZA_STORY_BATTLE_DEFEAT_MARKER_MAX_SECONDS", 1200.0) or 1200.0)
+        talks_needed = int(getattr(self, "ZA_STORY_BATTLE_DEFEAT_MARKER_TALKS", 2) or 2)
+        if elapsed < hard_limit and (elapsed < limit or talks < talks_needed):
+            self.wait(max(0.1, float(sleeptime)))
+            return noprg_ret
+        trace = getattr(self, "_za_trace", None)
+        # 33回目（確認役 32回目の指摘・問題2。相談の結果「案2B」）: 受け入れを1コマで決めない（0.4秒あけて最大3回見る）。3回とも
+        # 映らなくても中継せず、結果の候補（不明）にする（記録は分ける）
+        looks = max(1, int(getattr(self, "ZA_STORY_BATTLE_DEFEAT_ICON_ACCEPT_LOOKS", 3) or 3))
+        icon = None
+        for look in range(looks):
+            if look:
+                self.wait(0.4)
+            icon = next((picture for picture in ("POKEMON_ZA_IN_ICON", "POKEMON_ZA_MISSION_COMPLETE")
+                         if self.image_check(picture)), None)
+            if icon is not None:
+                break
+        state.pop("icon_no_walk", None)
+        state.pop("icon_hits", None)
+        state["defeat_marker_accepted"] = True
+        if icon is not None:
+            message = ("[BATTLE_FLOW] {}: {} still seen {:.0f}s after a defeat without any battle (stayed, no A) "
+                       "-> take it as the result (unknown)").format(battle_flow_key, icon, elapsed)
+            reason = "{}_before_renda".format(icon)
+        else:
+            message = ("[BATTLE_FLOW] {}: entry icon not seen in {} looks {:.0f}s after a defeat at {} (stayed, no A), "
+                       "but it was seen twice in a row before the wait -> take it as the result (unknown, icon unseen "
+                       "at the acceptance; no game reset relay)").format(battle_flow_key, looks, elapsed, noprg_ret)
+            reason = "icon_unseen_at_acceptance_before_renda"
+        print(message)
+        if callable(trace):
+            trace(message)
+        self._ZA_story_battle_flow_mark(battle_flow_key, "RESULT_CANDIDATE", reason)
+        # 33回目（模擬で発見）: 受け入れた印。戦闘の Step が FIELD だけの画面でも戦闘前へ戻さず次へ進める（戻すと、戦闘前が負けた時
+        # からの時計で中継し、ゲームを戻していた）
+        self._ZA_story_battle_flow_state(battle_flow_key)["accepted_without_battle"] = reason
+        return prg_ret
+
+    def _ZA_story_battle_defeat_marker_wait(self, battle_flow_key, state, picture):
+        """30回目（確認役 29回目の指摘・問題4。相談の結果）: 負けた後の入り直し（次の戦闘が始まるまで）に、戦闘前が入口アイコン・
+        ミッション達成を見た。真＝結果にせず目的地の印へ近づき直す。偽＝結果の候補にする（戦闘の Step は勝ちと書かず不明）。
+        最初に見てから ZA_STORY_BATTLE_RETURN_BEFORE_LIMIT（600秒）たち、かつ話しかけの印で A を ZA_STORY_BATTLE_DEFEAT_MARKER_TALKS 回
+        （2回）押しても戦闘が始まらない時（話しかけても戦わない＝もう勝った相手。負けの取り違え）と、
+        ZA_STORY_BATTLE_DEFEAT_MARKER_MAX_SECONDS（1200秒）たった時だけ偽。時間だけでは切らない（印を見失った時の戻し先の無い
+        OUT_HOTEL_Z_83・GURI_139 で、迷っている間に再戦を飛ばさない）。計時・話しかけの回数は、戦闘が始まった時と負けた時（新しい
+        入り直し）に消す（_ZA_story_battle_flow_mark）。判断は記録に残す。"""
+        import time
+        now = time.monotonic()
+        trace = getattr(self, "_za_trace", None)
+        since = state.get("defeat_marker_since")
+        if since is None:
+            state["defeat_marker_since"] = now
+            state["defeat_marker_talks"] = 0
+            message = ("[BATTLE_FLOW] {}: {} at the battle entry after a defeat -> not a result "
+                       "(approach the EVENT again for the rematch)").format(battle_flow_key, picture)
+            print(message)
+            if callable(trace):
+                trace(message)
+            return True
+        elapsed = now - float(since)
+        talks = int(state.get("defeat_marker_talks") or 0)
+        limit = float(getattr(self, "ZA_STORY_BATTLE_RETURN_BEFORE_LIMIT", 600.0) or 600.0)
+        hard_limit = float(getattr(self, "ZA_STORY_BATTLE_DEFEAT_MARKER_MAX_SECONDS", 1200.0) or 1200.0)
+        talks_needed = int(getattr(self, "ZA_STORY_BATTLE_DEFEAT_MARKER_TALKS", 2) or 2)
+        if elapsed < hard_limit and (elapsed < limit or talks < talks_needed):
+            return True
+        if not state.get("defeat_marker_accepted"):
+            state["defeat_marker_accepted"] = True
+            message = ("[BATTLE_FLOW] {}: {} still seen {:.0f}s after a defeat ({} talks to the target) "
+                       "without any battle -> take it as the result (unknown)").format(
+                           battle_flow_key, picture, elapsed, talks)
+            print(message)
+            if callable(trace):
+                trace(message)
+        return False
+
+    def _ZA_story_battle_after_defeat(
+            self, battle_flow_key, state, bkprg_ret, picture, sleeptime=0.5):
+        """2026-12-14 F153: 戦闘後の処理（after）で負けの暗転を見た時。負けを記録し、再戦する戦闘は戦闘前からやり直す。
+
+        戦闘の途中の会話（相手のセリフ）で after へ移った後に負けると、B で暗転を送って FIELD で次の相手へ
+        進んでいた（台帳 F001 条件4・5。ユカリの連戦で相手と Step がずれる原因の1つ）。
+        12/14 確認役の指摘で作りを変えた:
+        - ここでは入力しない（紺の枠の後に出る選択肢「再挑戦しますか」に B を押さない）。
+        - 負けの印（defeat_seen）を付けたまま戦闘の Step（bkprg_ret。after の戻り先は戦闘の Step）へ返す。戦闘の Step が、
+          負けの後のコイン・入口アイコンを勝ちにせず、会話・選択肢を A で送り、FIELD が続いたら戦闘前へ戻す（戦闘中の
+          負けと同じ道）。以前はここで戻しの印を付けたため負けの印が外れ、負けの後のコインを勝ちにして次の相手へ進んだ。
+        返り値: 戻り先の Step。負けても先へ進む戦闘（rebattle=0）は None（呼び出し側が判定をやめて従来どおり送り、
+        FIELD で次へ）。
+        """
+        del sleeptime  # 呼び出し互換用（入力しないので待たない）
+        note = getattr(self, "ZA_battle_outcome_note", None)
+        if callable(note):
+            note(None, "defeat", "{}_after".format(picture), key=battle_flow_key)
+        state["defeat_seen"] = True
+        if int(state.get("rebattle", 1)) == 0:
+            # 負けても進む戦闘: 以降は判定しない（負けの後のコインを勝ちにしない・選択肢に B だけを送り続けない）。
+            # 選択肢は A、ほかは B で従来どおり送る
+            return None
+        # わざと負け（BATTLE_DEBUG）は、負けて戻されたのと同じく済んだことにする
+        # 23回目（確認役 22回目の指摘・問題2）: 会話の前に始まった別の相手との戦闘（stray）の負けでは済ませない
+        key = str(battle_flow_key)
+        stray = bool(state.get("stray_return"))
+        debug_states = getattr(self, "_za_battle_debug_states", None)
+        if isinstance(debug_states, dict) and key in debug_states and not stray:
+            debug_states[key]["completed"] = True
+        debug_completed = getattr(self, "_za_battle_debug_completed", None)
+        if isinstance(debug_completed, set) and bool(getattr(self, "BATTLE_DEBUG", False)) and not stray:
+            debug_completed.add(key)
+        message = ("[BATTLE_AFTER_DEFEAT] {}: defeat screen after the battle ({}) "
+                   "-> back to {} with the defeat sign (retry from before when FIELD continues)").format(
+            key, picture, bkprg_ret)
+        print(message)
+        trace = getattr(self, "_za_trace", None)
+        if callable(trace):
+            trace(message)
+        # 戦闘中に負けの暗転を見た時と同じ状態（戦闘は見た・結果はまだ・負けの印あり）。戻しの印は戦闘の Step が
+        # FIELD の継続（または戻された所の EVENT）で付ける。その時に負けの印が外れ、ダッシュの失敗に数えない・
+        # 先頭を新しく覚えない、の扱いになる（戦闘中の負けと同じ）
+        state["active_seen"] = True
+        state["result_seen"] = False
+        state["field_result_count"] = 0
+        state["field_result_since"] = None
+        return bkprg_ret
+
+    # 2026-12-14 F153: 確かな印で勝った後の黒い会話（物語）でも、従来どおり戦闘前へ戻す戦闘（記録は勝ちのまま）。
+    # W ランク戦: 戦闘前（W_LANK_MOVE11）が相手の印を見つけられず、ABSOL_MOVE0 のリセットで ABSOL_MOVE1 の位置へそろう
+    # （クリア回 10/14 13:01〜13:03 に通った流れ。ABSOL_MOVE1 の固定移動はリセット後の位置から作ってある）。
+    # ほかの戦闘（TOWER_72 など）は after を続けて FIELD で次へ進む（TOWER_71 は印が無いと戻り続ける。クリア回も 74 へ進んだ）。
+    ZA_STORY_BATTLE_STORY_AFTER_WIN_BACK = frozenset(("2_STORY_W_LANK",))
+    # 戦闘後の処理（after）の上限（秒）。過ぎたら例外にして、Step の例外の立て直し（始め直し・ゲームの戻し）に任せる
+    ZA_STORY_BATTLE_AFTER_TIMEOUT_SECONDS = 1200.0
+    # 12/15 F153: after で緑の枠（ゲームの知らせ）を見たら確かな勝ちにする対人戦。勝った後に緑の枠（「勝利を確認しました!」
+    # 「ランクアップ戦のあなたの相手が決まりました」）が出て、負けの前には出ないことを、12/14〜15 の通しの録画（本物の
+    # image_check で 0.5 秒おき）で確かめた戦闘だけ（Y ランク戦: 負け7本で0コマ・勝ちで7コマ。X ランク戦: 負け2本で0コマ）。
+    # ユカリの連戦などは戦闘の途中に緑の会話が出ることがあるので入れない（確かめたら足す）
+    ZA_STORY_BATTLE_GREEN_WIN_KEYS = frozenset((
+        "2_STORY_Y_LANK_MOVE4", "2_STORY_X_LANK_MOVE4"))
+    # 12/15 F153（確認役の3回目の指摘）: 黒い会話を負けにする戦闘のうち、勝った後に明るい背景の黒い会話（物語）が出ると
+    # 分かっているもの。戦闘の Step でも暗転を見なければ負けにしない（TOWER_72 は 12/14 23:29 の副画面の実機
+    # 「サイドミッションをすべて解決しました」、W ランク戦はクリア回の緑の勝ちの後の黒い会話。W ランク戦は after から
+    # 戦闘前へ戻すので流れは同じで、記録だけが勝ちになる）。ほかの戦闘（ABSOL など）は勝った後の画面を確かめていないので従来どおり
+    ZA_STORY_BATTLE_BRIGHT_BLACK_STORY_KEYS = frozenset(("2_STORY_TOWER_72", "2_STORY_W_LANK"))
+
+    def _ZA_story_black_comment_on_bright_background(self, battle_flow_key, state, looks=3):
+        """黒い会話が明るい背景（物語）に出ているか（12/15 F153）。0.3 秒おきに looks 回見て、どれも
+        - 左上の暗い所が半分未満（はっきり明るい。負けの暗転は 98.5% 以上）
+        - 戦闘中の表示（Lv.・相手のボールの列・逃げるの印）が無い（戦闘の途中の会話ではない）
+        - 種類ごとの判定が負けを返さない
+        の時だけ True。判定の関数が無い・画面が読めない・判定が失敗した時は False（従来どおり負けとして扱う）。
+        実画面: TOWER_72 の勝ちの後の黒い会話は暗い所 0.7%・戦闘中の表示なし。主画面のタウニー戦の負けの黒い会話は 98.9%。
+        （確認役の4回目の指摘: 「負けでない」だけでは、暗転と判定できなかった本当の負けを物語にしてしまう）"""
+        judge = getattr(self, "ZA_battle_judge", None)
+        dark_ratio = getattr(self, "_ZA_story_dark_ratio", None)
+        if not callable(judge) or not callable(dark_ratio):
+            return False
+        looks = max(1, int(looks))
+        for look in range(looks):
+            try:
+                ratio = dark_ratio()
+                if ratio is None or ratio >= float(getattr(self, "ZA_STORY_BRIGHT_BACKGROUND_MAX_DARK", 0.5)):
+                    return False
+                if any(self.image_check(picture) for picture in (
+                        "POKEMON_ZA_BATTLE_ACTIVE_LEVEL", "POKEMON_ZA_BATTLE_BALL_CHECK",
+                        "POKEMON_ZA_ESCAPE")):
+                    return False
+                verdict, _source = judge(battle_flow_key, state, confirm_seconds=0.3)
+            except Exception as error:
+                print("[BATTLE_FLOW] judge failed: {}".format(error))
+                return False
+            if verdict == "defeat":
+                return False
+            if look < looks - 1:
+                self.wait(0.3)
+        return True
+
+    # 明るい背景とみなす上限（左上のほぼ黒い所の割合）。負けの暗転は 98.5% 以上、TOWER_72 の物語の黒い会話は 0.7%
+    ZA_STORY_BRIGHT_BACKGROUND_MAX_DARK = 0.5
+
+    def _ZA_story_dark_ratio(self):
+        """左上 912x536（1280x720 換算。会話枠と選択肢を除く範囲）のうち、ほぼ黒（24 以下）の割合。読めない時は None。
+        負けの暗転の判定（_ZA_story_defeat_screen_visible）と同じ測り方。"""
+        import numpy as np
+        frame = self._read_camera_frame()
+        if frame is None or getattr(frame, "ndim", 0) != 3:
+            return None
+        height, width = frame.shape[:2]
+        region = frame[:max(1, int(height * 536 / 720)),
+                       :max(1, int(width * 912 / 1280))]
+        return float(np.mean(np.max(region, axis=2) <= 24))
+
+    def _ZA_story_battle_after_field_unconfirmed(self, battle_flow_key, state):
+        """2026-12-14 F153: after で FIELD を見た時、戦闘の Step へ確かめに戻すか（True なら戻す）。
+
+        ユカリの連戦の対人戦（ZA_YUKARI_SEND_LEFT_KEYS のうち種類が trainer）は、勝てば必ず賞金のコインが出る。コインを
+        見ないまま FIELD が出たら、戦闘の途中の会話の後に場のポケモンが倒れた画面（F018。Lv. が無く FIELD と同じ見た目）の
+        ことがある。ここで勝ちにすると次の相手の Step へ進み、相手と Step がずれる（12/14 確認役の指摘）。戦闘の Step へ
+        返し、F018 の処理（一番左＋上で次を出す）で戦闘が続くかを見る。続かずに FIELD が続いたら、戦闘の Step が
+        after へ戻す（"field_after_check"）。1戦で1回だけ（戦闘へ戻ったら印で数え直す）。
+        """
+        key = str(battle_flow_key)
+        if key not in getattr(self, "ZA_YUKARI_SEND_LEFT_KEYS", ()):
+            return False
+        kind_of = getattr(self, "ZA_battle_kind", None)
+        if not callable(kind_of) or kind_of(key) != "trainer":
+            return False
+        if state.get("after_field_check") or state.get("defeat_seen"):
+            return False
+        strong_win = getattr(self, "ZA_battle_outcome_strong_win", None)
+        if callable(strong_win) and strong_win(key):
+            return False
+        # 戦闘の Step の F018 の処理と同じ見た目（手持ちの欄の FIELD_W・Lv. なし・会話なし）の時だけ。
+        # それ以外の FIELD は、戻っても F018 の処理が動かないので従来どおり次へ進む
+        if (not self.image_check("POKEMON_ZA_FIELD_W")
+                or self.image_check("POKEMON_ZA_BATTLE_ACTIVE_LEVEL")
+                or any(self.image_check(picture) for picture in (
+                    "POKEMON_ZA_TEXT_WHITE_COMMENT", "POKEMON_ZA_TEXT_BLACK_COMMENT",
+                    "POKEMON_ZA_TEXT_GREEN_COMMENT", "POKEMON_ZA_COMMENT_MARKER"))):
+            return False
+        # 12/14 F153（確認役の2回目の指摘）: 戦闘中の表示（相手の残りのボールの列・逃げるの印。_ZA_story_battle_screen_observe
+        # の battle_hud と同じ）が見える時だけ＝対人戦がまだ続いている。本物の image_check で、対人戦の途中で味方が倒れた画面
+        # （tests/fixtures/za_battle_switch_recovery/stuck_after_faint.png・W_LANK_MOVE4）と最初の対人戦の戦闘中
+        # （za_first_battle/battle_spa.jpg）はボールの列が一致し、勝った後のフィールド（field_night.jpg）・コイン・完了の
+        # 画面は外れた。ボールの列は状態異常で一致度が変わる注記があるので、逃げるの印も見る。表示の無い FIELD で戦闘の
+        # Step へ戻すと、F018 の「一番左＋上」が勝った後のフィールドで手持ちを出し、Lv. が見えて戦闘の続きと取り違える
+        # 1枚で決めない（12/15 確認役の3回目の指摘: ボールの列は閾値 0.95 に対して戦闘中 0.955〜0.961 と余裕が小さい）。
+        # 0.3 秒おきに4回まで見て、どれかで見えたら戦闘中とする
+        hud_visible = False
+        for look in range(4):
+            if any(self.image_check(picture) for picture in (
+                    "POKEMON_ZA_BATTLE_BALL_CHECK", "POKEMON_ZA_ESCAPE")):
+                hud_visible = True
+                break
+            if look < 3:
+                self.wait(0.3)
+        if not hud_visible:
+            return False
+        state["after_field_check"] = True
+        state["active_seen"] = True
+        state["result_seen"] = False
+        state["field_result_count"] = 0
+        state["field_result_since"] = None
+        message = ("[BATTLE_AFTER] {}: FIELD without the prize coin -> back to the battle step "
+                   "(check a fainted partner before the next opponent)").format(key)
+        print(message)
+        trace = getattr(self, "_za_trace", None)
+        if callable(trace):
+            trace(message)
+        return True
 
     def ZA_story_Template_battle_after_renda_route(
             self, bkprg_ret, prg_ret, battle_flow_key=None,
@@ -24773,6 +28619,7 @@ class ZA_story_Base(ImageProcPythonCommand):
             endpicture="", endpicture2="", endpicture3="",
             guri_select_defeat_state=""):
         """画面別の停止理由で遷移する、B基準の戦闘後連打処理。"""
+        import time   # 12/15 F153: 上限の時計。関数だけを取り出して動かすテスト（GURI_116）でも動くように
         del mode  # 呼び出し互換用。
         if not battle_flow_key:
             battle_flow_key = bkprg_ret
@@ -24790,39 +28637,195 @@ class ZA_story_Base(ImageProcPythonCommand):
             state["result_seen"] = True
             self._ZA_story_battle_flow_mark(
                 battle_flow_key, "RESULT_SEEN", "entered_after_renda_route")
+        # 2026-12-14 F153: 上限（見張りなしの通しで、知らない画面に B を送り続けて止まらないように）
+        after_timeout = float(getattr(self, "ZA_STORY_BATTLE_AFTER_TIMEOUT_SECONDS", 1200.0))
+        # 12/15 F153（確認役の3回目の指摘）: 画面の決まりがある戦闘（TOWER_73 など）は、知らない画面に B を1回送るたびに
+        # screen_pending で Step へ戻り、呼ばれ直す。呼ばれるたびに時計を作り直すと上限が効かないので、1戦の間持ち越す
+        # （戦闘の表示・戦闘前へ戻る印と、状態の作り直しで消える。時間切れの後は新しい上限で見直す）
+        after_deadline = state.get("after_deadline") if policy else None
+        if after_deadline is None:
+            after_deadline = time.monotonic() + after_timeout
+            if policy:
+                state["after_deadline"] = after_deadline
 
         while True:
             safe_options = dict(
                 selected_pic=selected_pic, selected_target=selected_target,
                 endpictures=endpictures, sleeptime=sleeptime,
-                guri_select_defeat_state=guri_select_defeat_state)
+                guri_select_defeat_state=guri_select_defeat_state,
+                deadline=after_deadline)
+            # 36回目（確認役 35回目の指摘・問題3(b)・条件208。相談の結果）: 目当ての戦闘の後にだけ出る4択で終わる after（CANARI_38）は、
+            # 戻した後（CANARI_39 の出口から入り直した・様子の無いまま戦闘前へ戻した）でまだ本当の戦闘を見ていない間、1〜3択の見本に
+            # A を押さず B を送る（4択の画面で選択の位置が動くと1〜3択の見本が当たり、A でその位置の項目を選んでいた。会話への誤一致は
+            # B でも送れる）。4択の見本そのものは今までどおり終わりの絵として止まる
+            target_only = getattr(self, "ZA_STORY_BATTLE_TARGET_ONLY_END_PICTURES", frozenset())
+            back_pending_now = getattr(self, "_ZA_story_battle_back_pending", None)
+            if (any(picture in target_only for picture in endpictures)
+                    and callable(back_pending_now) and back_pending_now(battle_flow_key, state)):
+                safe_options["select_b"] = True
             policy = getattr(self, "ZA_STORY_BATTLE_SCREEN_POLICIES", {}).get(
                 str(battle_flow_key), {})
+            outcome_judge_key = ""
             if policy:
                 safe_options["battle_flow_key"] = battle_flow_key
+            elif not guri_select_defeat_state and not black_comment_is_defeat:
+                # 2026-12-14 F153: 種類ごとの判定で負けの暗転を見張る（専用の負けの処理を持つ戦闘
+                # ＝画面の決まり・GURI の選択肢・黒い会話を負けにする戦闘は、従来の処理に任せる）
+                outcome_judge_key = battle_flow_key
+                safe_options["outcome_key"] = outcome_judge_key
             stop_reason, stop_picture = self._ZA_story_battle_after_safe_renda(
                 **safe_options)
             print(
                 "[BATTLE_RENDA] {}: stop={} picture={}".format(
                     battle_flow_key, stop_reason, stop_picture))
 
+            if stop_reason == "timeout":
+                state.pop("after_deadline", None)
+                if safe_options.get("select_b"):
+                    # 39回目（確認役 38回目の指摘・条件230・231。相談の結果）: 戻した後の4択で終わる after の時間切れは、Step の
+                    # やり直し（同じ after で同じ画面へ B を送り直す。CANARI_29〜39 は立て直しの表に無い）にせず、ゲームを1回戻して
+                    # セーブの位置の Step（CANARI_29）から通し直す。戻した数は CANARI_39 の跡の無い出口と同じ数（上限の後は今までどおり）
+                    reset_step = self._ZA_story_choice_stuck_reset(
+                        battle_flow_key, "after_timeout_on_the_choice", "3_STORY_CANARI_38:choice_stuck")
+                    if reset_step:
+                        return reset_step
+                message = ("[BATTLE_AFTER] {}: no FIELD nor result for {:.0f}s "
+                           "-> step error recovery").format(battle_flow_key, after_timeout)
+                print(message)
+                trace = getattr(self, "_za_trace", None)
+                if callable(trace):
+                    trace(message)
+                raise RuntimeError(message)
             if stop_reason == "screen_pending":
                 return policy.get("after_state", bkprg_ret)
+            if stop_reason == "defeat_screen":
+                retry_state = self._ZA_story_battle_after_defeat(
+                    battle_flow_key, state, bkprg_ret, stop_picture, sleeptime)
+                if retry_state is None:
+                    continue   # 負けても先へ進む戦闘（rebattle=0）は送り続け、FIELD で次へ
+                return retry_state
+            if stop_reason == "field" and state.get("after_partner_seen_at") is not None:
+                # 18回目（確認役 17回目の指摘）: 手持ちの扱いに入った後の FIELD（Lv なし＋地図あり）は、1.5秒続いた時だけ
+                # 「しまえた」とみる（Lv が1コマ外れただけで勝ちのまま次へ進み、見張る戦闘の勝ちの候補の60秒の扱いを通らない）
+                now = time.monotonic()
+                gone_since = state.get("after_partner_gone_since")
+                gone_last = state.get("after_partner_gone_last")
+                if gone_since is None or gone_last is None or now - float(gone_last) > 3.0:
+                    gone_since = state["after_partner_gone_since"] = now
+                state["after_partner_gone_last"] = now
+                if now - float(gone_since) < 1.5:
+                    self.wait(0.3)
+                    continue
+            if stop_reason == "field" and outcome_judge_key:
+                # 12/14 F153（確認役の指摘）: ユカリの連戦の対人戦で、コインを見ないままの FIELD は、場のポケモンが
+                # 倒れた画面（F018）のことがある。勝ちにせず戦闘の Step で確かめる
+                unconfirmed = getattr(self, "_ZA_story_battle_after_field_unconfirmed", None)
+                if callable(unconfirmed) and unconfirmed(battle_flow_key, state):
+                    return bkprg_ret
+            if stop_reason in ("endpicture", "field"):
+                # 2026-12-14 F153: ここで次の Step へ進む＝勝ちと判断した。負けを書いていなければ勝ちとして記録する
+                # 22回目（確認役 21回目の指摘・問題A・相談の結果「勝ち負けはそこで決めず不明」）: 戦闘の Step の上限で渡された1戦
+                # （after_partner_forced）と、録画に無い戦闘で勝ちの候補の後に手持ちを扱った1戦（after_partner_unknown）は、
+                # しまえても勝ちと書かず「不明」のまま（暗転を取りこぼした負けを勝ちの動画へ入れない）
+                last_result = getattr(self, "ZA_battle_outcome_last_result", None)
+                note = getattr(self, "ZA_battle_outcome_note", None)
+                # 24回目（確認役 23回目の指摘・条件143）: 上限の回数が残る1戦（上限の後に戦闘の Step へ戻り forced の印が消えた
+                # 1戦）も、FIELD だけでは勝ちと書かない（本当の戦闘の表示を直近3回中2回見ると回数は消える）
+                # 25回目（確認役 24回目の指摘・条件143）: 様子の無いまま戦闘前へ戻した後で、まだ本当の戦闘らしい様子を見ていない1戦も
+                # 同じ（戻した後は状態を作り直すので、上限の回数では分からない。_ZA_story_battle_result_unsure）
+                # 26回目（確認役 25回目の指摘・条件156・161）: 終わりの絵（OUT_HOTEL_Z_85・GURI_141 の入口アイコン、CANARI_38 の4択）で
+                # 次へ進む時も同じ（戦闘の Step が入口アイコンで不明と書いた1戦を、終わりの絵の勝ちで上書きしない）。この出口は戦闘前へ
+                # 戻さない（相談の結果。入口アイコンは戦闘の後にホテルの前などへ移された所で、2章の始まり 2_STORY_TOWER_1 は入口アイコン
+                # の所から歩いて入る扉。戻すと戦闘前が目的地の印へ近づくうちに扉へ入り、次の章の始まりが入口アイコンを待ち続けるおそれ。
+                # 条件147 の残りとして書く）
+                unsure = getattr(self, "_ZA_story_battle_result_unsure", None)
+                partner_unknown = bool(state.get("after_partner_forced") or state.get("after_partner_unknown")
+                                       or (stop_reason in ("field", "endpicture")
+                                           and (int(state.get("battle_step_limit_count") or 0) > 0
+                                                or (callable(unsure) and unsure(battle_flow_key, state)))))
+                # 27回目（確認役 26回目の指摘・条件165・161）: stray の戦闘の後に戦闘前へ戻した間（戻した回数なし・上限だけ）で、まだ本当の
+                # 戦闘らしい様子を見ていない1戦も同じ（戦闘前がその戦闘の終わりの絵で結果の候補にし、戦闘の Step が不明と書いた1戦を、
+                # after の終わりの絵・FIELD の勝ちで上書きしない。戻した回数が残る1戦は上の不確かさに入っている）
+                back_pending = getattr(self, "_ZA_story_battle_back_pending", None)
+                back_unknown = bool(not partner_unknown and stop_reason in ("field", "endpicture")
+                                    and callable(back_pending) and back_pending(battle_flow_key, state))
+                # 27回目は、会話の前に始まった戦闘（stray）の後に終わりの絵を見た1戦を不明と書いていた。28回目（確認役 27回目の指摘・
+                # 問題2。相談の結果）: FIELD と同じに戻す（勝ちの記入の無い1戦は「endpicture_after_stray」の勝ち。stray の1戦の勝ちは
+                # 戦闘の Step が「coin_stray」と書く）。目当ての戦闘の後にだけ出る終わりの絵（4択）で次へ進む時は、stray とみた1戦が
+                # 目当ての1戦だった（下の出口の説明）。入口アイコンの時は戦闘前へ戻す
+                # 29回目（確認役 28回目の指摘・問題5）: 戦闘の Step が「戦闘を一度も見ていない」と不明に書いた1戦は、終わりの絵で勝ちに
+                # 書き直さない（ZA_BATTLE_OUTCOME_KEEP_UNKNOWN_SOURCES）
+                kept_unknown = bool(
+                    callable(last_result) and last_result(battle_flow_key) == "unknown"
+                    and str(((getattr(self, "_za_battle_outcome_last", None) or {}).get(str(battle_flow_key)) or {}).get(
+                        "source") or "") in getattr(self, "ZA_BATTLE_OUTCOME_KEEP_UNKNOWN_SOURCES", ()))
+                if (callable(last_result) and callable(note) and not kept_unknown
+                        and not (policy and not state["result_seen"] and stop_reason == "field")
+                        and last_result(battle_flow_key) not in ("win", "defeat")):
+                    if partner_unknown or back_unknown:
+                        if last_result(battle_flow_key) != "unknown":
+                            if partner_unknown:
+                                unknown_source = "{}_after_partner{}".format(
+                                    stop_reason, "_stray" if state.get("stray_return") else "")
+                            else:
+                                unknown_source = "{}_after_back".format(stop_reason)
+                            note(None, "unknown", unknown_source, key=battle_flow_key)
+                    else:
+                        note(None, "win", "{}_after{}".format(
+                            stop_reason, "_stray" if state.get("stray_return") else ""),
+                            key=battle_flow_key)
             if stop_reason == "endpicture":
+                # 38回目（確認役 37回目の指摘・条件223）: 4択の見本で止まった時刻を残す（勝ち負けの記録は、同じ1戦の不明を書き直さない・
+                # 20秒以内の同じ結果を捨てるので、CANARI_39 の出口の跡に使えない回があった）
+                self._ZA_story_end_picture_evidence(battle_flow_key, stop_picture, "after")
                 stray_return = state.get("stray_return")
                 self._ZA_story_battle_flow_reset(
                     battle_flow_key, "endpicture_renda")
                 if guri_select_defeat_state:
                     self._ZA_story_guri_select_defeat_reset(
                         "battle_after_endpicture")
-                stray_after = getattr(self, "_ZA_story_battle_stray_after_return", None)
-                return (stray_after(battle_flow_key, stray_return, prg_ret)
-                        if callable(stray_after) else prg_ret)
+                # 27回目（条件166）は stray の後の終わりの絵でも次へ進んだ。28回目（確認役 27回目の指摘・問題1。相談の結果「案 a」）:
+                # 次へ進むのは、目当ての戦闘の後にだけ出る終わりの絵（ZA_STORY_BATTLE_TARGET_ONLY_END_PICTURES。CANARI_38 の4択）の時
+                # だけ（stray とみた1戦が目当ての1戦だった。戻すと戦闘前の連打が4択を A で1番目に選ぶ）。入口アイコン（OUT_HOTEL_Z_85・
+                # GURI_141）は建物の近くならどこでも映るので、26回目の形で戦闘前へ戻す（本当に別の相手と戦った後に目当ての戦闘を
+                # 飛ばさない。戻した戦闘前は入口アイコンを結果にせず、目当ての相手へ近づき直す）。目当ての1戦を会話の見落としで stray に
+                # しないよう、戦闘前は目当ての相手へ押した A の後に始まった戦闘を目当てとみる（29回目「案 Y」。
+                # ZA_STORY_BATTLE_BEFORE_ON_SPOT_STATES）。残る穴: 目当てへの A の印が無いまま（A の後に動ける画面を2回見た・A 待ちの
+                # 再入場で会話が先に始まっていた等）会話を全部見落とすと、戻した戦闘前は600秒で次へ進む（OUT_HOTEL_Z は次の章の
+                # 始まりが入口アイコンを待つ）
+                if stray_return:
+                    target_only = getattr(self, "ZA_STORY_BATTLE_TARGET_ONLY_END_PICTURES", frozenset())
+                    if stop_picture not in target_only:
+                        stray_after = getattr(self, "_ZA_story_battle_stray_after_return", None)
+                        return (stray_after(battle_flow_key, stray_return, prg_ret, end_pictures=endpictures)
+                                if callable(stray_after) else prg_ret)
+                    message = ("[BATTLE_STRAY] {}: {} (shown only after the target battle) after a battle that started "
+                               "before any comment -> {} (the stray battle was the target one; not back to {})").format(
+                                   battle_flow_key, stop_picture, prg_ret, stray_return)
+                    print(message)
+                    trace = getattr(self, "_za_trace", None)
+                    if callable(trace):
+                        trace(message)
+                return prg_ret
             if stop_reason == "field":
                 if policy and not state["result_seen"]:
+                    note = getattr(self, "ZA_battle_outcome_note", None)
+                    if callable(note):
+                        note(None, "unknown", "field_without_positive_result_after",
+                             key=battle_flow_key)
                     self._ZA_story_battle_flow_reset(
                         battle_flow_key, "field_without_positive_result_after")
                     return policy.get("field_without_result_state", bkprg_ret)
+                # 24回目（確認役 23回目の指摘・条件147。相談の結果）: 上限で手持ちとみた1戦で、戦闘前が Lv だけで始まりを決め、
+                # 本当の戦闘らしい様子も見ていなければ、次の Step へ進まず戦闘前へ戻す（目当ての戦闘を飛ばさない。見張る戦闘
+                # だけ・同じ戦闘で1回まで・戻した戦闘前は600秒で次へ）
+                no_evidence_back = getattr(self, "_ZA_story_battle_no_evidence_back", None)
+                if callable(no_evidence_back):
+                    back_state = no_evidence_back(battle_flow_key, state, prg_ret,
+                                                  guri=bool(guri_select_defeat_state),
+                                                  end_pictures=endpictures)   # 28回目
+                    if back_state:
+                        return back_state
                 # FIELDは1回の検知で連打を終了し、その場で次Stepへ進む。
                 stray_return = state.get("stray_return")
                 self._ZA_story_battle_flow_reset(
@@ -24831,16 +28834,227 @@ class ZA_story_Base(ImageProcPythonCommand):
                     self._ZA_story_guri_select_defeat_reset(
                         "battle_after_field")
                 stray_after = getattr(self, "_ZA_story_battle_stray_after_return", None)
-                return (stray_after(battle_flow_key, stray_return, prg_ret)
+                return (stray_after(battle_flow_key, stray_return, prg_ret, end_pictures=endpictures)   # 27回目
                         if callable(stray_after) else prg_ret)
             if stop_reason == "guri_select_defeat":
                 return stop_picture
             if stop_reason == "active_level":
+                # 12/15 F153（13回目。確認役 12回目の指摘・条件21）: 確かな印（コイン・COMPLETE・決めた緑の会話）で勝った後、
+                # 左上の地図の判定が真で戦闘の表示の無い Lv（手持ちが出たまま）は戦闘へ戻さない。戻すと新しい1戦として
+                # 戦闘の Step がフィールドで攻撃し続け（上限なし）、目的地の印が映ると勝った後なのに負けと書く。
+                # 2秒続いたら十字の下で手持ちをしまう（4秒おき）。
+                # 14回目（確認役 13回目の指摘）: 戦闘の表示の有無は問わない（表示の出ない戦闘も戦闘中は地図の判定が真に
+                # ならない）。先に弱い勝ちを書いた1戦で after が COMPLETE・決めた緑の会話を見た時（記録の重複よけで
+                # strong_win が偽のまま）も確かな勝ちに含める。地図と同時に当たった選択肢の見本は、当たり続ける間は最大
+                # 6秒待つ（本物ならカーソルを動かさない）。しまえないまま ZA_STORY_AFTER_WIN_PARTNER_LIMIT 秒（60秒）
+                # 経ったら、勝ちのまま FIELD と同じく次へ進む（after の20分の上限や Step の立て直しに頼らない）
+                strong_win = getattr(self, "ZA_battle_outcome_strong_win", None)
+                attempt = (getattr(self, "_za_battle_outcome_attempts", None) or {}).get(str(battle_flow_key), 0)
+                confirmed_win = bool(
+                    (callable(strong_win) and strong_win(battle_flow_key))
+                    or state.get("after_green_win_attempt") == attempt
+                    or state.get("after_complete_win_attempt") == attempt)
+                # 15回目（確認役 14回目の指摘）: 確かな印の無い勝ち（SECOND/THIRD_BATTLE のコインなしの勝ち・白い会話など）の
+                # 後でも、地図の判定が真の Lv（フィールドで手持ちが出たまま）は戦闘へ戻ったのではない。すぐ戦闘の Step へ戻さず
+                # （戻すと戦闘の Step がフィールドで攻撃し、目的地の印で勝った後なのに負けと書く・勝った相手に話しかけ直す）、
+                # しまってから after の続き（FIELD での確かめ）に任せる。見張らない戦闘（ユカリの連戦・最終章など。戦闘中に
+                # 手持ちの欄が出る）と、しまえないまま ZA_STORY_AFTER_WIN_PARTNER_LIMIT 秒を過ぎた時は、従来どおり戦闘の Step へ戻す
+                partner_field = self.image_check("POKEMON_ZA_NO_BATTLE_FIELD_HARD_CHECK")
+                excluded = getattr(self, "_ZA_story_partner_watch_excluded", None)
+                # 16回目（確認役 15回目の指摘）: 見張らない戦闘でも、この1戦の勝ちを書いた後（最終章の白い会話など、戦闘ごとに
+                # 決めた勝ちの印）は、地図の判定が真の Lv を手持ちとみる（戦闘の Step へ戻すと新しい1戦になり、120秒の目的地の
+                # 印で、勝った後なのに負けを書いて戦闘前へ戻る）。勝ちを書いた1戦は、しまえないまま60秒でも戦闘へ戻さず、勝ちの
+                # まま次へ進む。勝ちの候補だけ（勝ちの印を見ていない）の見張らない戦闘は従来どおり戦闘の Step へ戻す（その Lv は
+                # 戦闘の続きのことがあり、暗転を取りこぼした負けを、手持ちをしまって勝ちにしない）
+                last_result = getattr(self, "ZA_battle_outcome_last_result", None)
+                # 17回目（確認役 16回目の指摘・問題9）: 勝ちを書いた1戦とみるのは、戦闘ごとに決めた勝ちの印（最終章の白い
+                # 会話など。ZA_BATTLE_OUTCOME_SPEC_WIN_SOURCES）で書いた勝ちだけ。白い会話の続き・入口アイコンなど確かで
+                # ない勝ちは入れない（16回目はそれも入れたため、見張らない戦闘で戦闘の途中に十字の下を押して次へ進みうる・
+                # 見張る戦闘の入口アイコンの勝ちで、しまえないまま60秒でも戦闘の Step へ戻さなくなっていた）
+                # 17b（確認役 17回目の指摘）: 見張る戦闘（相手がトレーナー。戦闘中に地図の判定が真にならない）は、勝ちを書いた
+                # 1戦なら印の種類（入口アイコンなど）によらず手持ちとみて、しまえないまま60秒でも戦闘の Step へ戻さない（台帳の
+                # 条件88 の原文「戦闘の Step や戦闘前へ戻さない」。戻すと戦闘の Step が攻撃し、目的地の印で勝った1戦を負けにする）。
+                # 戦闘ごとに決めた勝ちの印に絞るのは見張らない戦闘だけ
+                # 20回目: GURI の選択肢の戦闘（GURI_116 の録画で戦闘中も地図の判定が当たる）と、見張らない戦闘を決める関数が
+                # 無い時（部品だけ取り出して動かす時）は見張らない側にする（Lv＋地図を、勝ちを書いていない1戦の手持ちとみない）
+                watch_excluded = bool(guri_select_defeat_state or not callable(excluded)
+                                      or excluded(battle_flow_key))
+                outcome_last = (getattr(self, "_za_battle_outcome_last", None) or {}).get(str(battle_flow_key)) or {}
+                outcome_source = str(outcome_last.get("source") or "")
+                if outcome_source.endswith("_stray"):
+                    outcome_source = outcome_source[:-len("_stray")]   # 29回目: stray の印を外した名前で見る
+                recorded_win = bool(
+                    callable(last_result) and last_result(battle_flow_key) == "win"
+                    and (not watch_excluded or outcome_source in getattr(
+                        self, "ZA_BATTLE_OUTCOME_SPEC_WIN_SOURCES", ())))
+                # 21回目（確認役 20回目の指摘・相談の結果）: 録画に無い見張る戦闘と、戦闘の Step の上限で渡された1戦
+                # （after_partner_forced）は、確かな勝ち・勝ちを書いた1戦でなければ、戦闘の表示（逃げるの印か相手のボールの
+                # 列）が見えている Lv を手持ちとみない（本当の戦闘として戦闘の Step へ戻す）。十字の下は Lv＋地図の判定が
+                # 真が10秒続いてから（_ZA_story_partner_down_after）
+                forced_partner = bool(state.get("after_partner_forced"))
+                recorded_of = getattr(self, "_ZA_story_partner_watch_recorded", None)
+                recorded_battle = bool(not callable(recorded_of) or recorded_of(battle_flow_key))
+                # 22回目（確認役 21回目の指摘・問題D）: 録画に無い見張る戦闘は、確かでない勝ち（入口アイコンなど）を書いた1戦でも
+                # 表示の確かめを使う（外すのは確かな勝ちの後だけ）。問題C: 表示は1コマで決めない（0.3秒おきに3回見て2回以上）
+                display_guard = bool((forced_partner or (not watch_excluded and not recorded_battle))
+                                     and not confirmed_win)
+                steady_of = getattr(self, "_ZA_story_battle_display_steady", None)
+                display_now = bool(display_guard and (
+                    steady_of() if callable(steady_of)
+                    else (self.image_check("POKEMON_ZA_ESCAPE")
+                          or self.image_check("POKEMON_ZA_BATTLE_BALL_CHECK"))))
+                # 23回目（確認役 22回目の指摘・抜け先）: 上限で渡した1戦で、表示を見ないまま続けて決めた回数（2回）上限に届いた後は、
+                # 地図の判定が偽でも Lv を手持ちとして扱う（十字の下・60秒で「不明」のまま次へ）。戦闘の Step へ戻すと、十字の下で
+                # しまえない限り上限→after→3秒→戦闘の Step を上限なく繰り返す
+                forced_repeat = bool(
+                    forced_partner and int(state.get("battle_step_limit_count") or 0)
+                    >= int(getattr(self, "ZA_STORY_BATTLE_STEP_LIMIT_REPEAT", 2)))
+                weak_partner = bool(
+                    (partner_field or forced_repeat) and not confirmed_win and not display_now
+                    and (not watch_excluded or recorded_win or forced_partner))
+                # 22回目（確認役 21回目の指摘・問題E・条件128）: 録画に無い見張る戦闘（上限で渡された1戦を除く）は、しまえない
+                # まま次へ進むまでを ZA_STORY_AFTER_PARTNER_LIMIT_UNRECORDED 秒（180秒）にする。その間に表示が続けて見えたら
+                # 本当の戦闘として戦闘の Step へ戻す
+                partner_limit = float(
+                    getattr(self, "ZA_STORY_AFTER_WIN_PARTNER_LIMIT", 60.0)
+                    if (recorded_battle or watch_excluded or forced_partner)
+                    else getattr(self, "ZA_STORY_AFTER_PARTNER_LIMIT_UNRECORDED", 180.0))
+                if weak_partner and not recorded_win:
+                    weak_since = state.get("after_win_partner_total_since")
+                    if (weak_since is not None and time.monotonic() - float(weak_since)
+                            >= partner_limit):
+                        # 19回目（確認役 18回目の指摘・条件88・117・98）: 勝ちの候補だけの1戦（見張る戦闘）で手持ちがしまえない
+                        # まま60秒たっても、戦闘の Step へ戻さない（戻すと戦闘の Step が手持ちを扱わずフィールドで攻撃し続け、
+                        # 目的地の印で勝った後なのに負けを書く。印が映らなければ上限なく続く）。勝ちとは書かず「不明」と書いて
+                        # 次の Step へ進む（暗転を取りこぼした負けなら、次の Step の立て直しで戻る）
+                        message = ("[BATTLE_AFTER] {}: partner still out on FIELD {:.0f}s without a confirmed win "
+                                   "-> next step (result unknown, not a win)").format(
+                                       battle_flow_key, time.monotonic() - float(weak_since))
+                        print(message)
+                        trace = getattr(self, "_za_trace", None)
+                        if callable(trace):
+                            trace(message)
+                        note = getattr(self, "ZA_battle_outcome_note", None)
+                        if callable(note):
+                            note(None, "unknown", "partner_out_after_candidate", key=battle_flow_key)
+                        stray_return = state.get("stray_return")
+                        self._ZA_story_battle_flow_reset(
+                            battle_flow_key, "after_candidate_partner_limit")
+                        guri_reset = getattr(self, "_ZA_story_guri_select_defeat_reset", None)
+                        if guri_select_defeat_state and callable(guri_reset):
+                            guri_reset("battle_after_field")
+                        stray_after = getattr(self, "_ZA_story_battle_stray_after_return", None)
+                        return (stray_after(battle_flow_key, stray_return, prg_ret, end_pictures=endpictures)   # 27回目
+                                if callable(stray_after) else prg_ret)
+                if (confirmed_win and partner_field) or weak_partner:
+                    now = time.monotonic()
+                    # 17回目: 手持ちの扱いに入った時刻（下の「地図の判定が1回外れただけでは戦闘へ戻さない」に使う）
+                    state["after_partner_seen_at"] = now
+                    # 22回目（確認役 21回目の指摘・相談の結果）: 録画に無い見張る戦闘で、確かな勝ちも勝ちを書いた1戦でもない時に
+                    # 手持ちを扱ったら、しまえても勝ちと書かない（暗転を取りこぼした負けを勝ちにしない）
+                    if (weak_partner and not confirmed_win and not recorded_win and not recorded_battle
+                            and not watch_excluded):
+                        state["after_partner_unknown"] = True
+                    # 18回目: 手持ちがまだ見える。しまえたかを確かめる FIELD の時計は数え直す
+                    state.pop("after_partner_gone_since", None)
+                    state.pop("after_partner_gone_last", None)
+                    trace = getattr(self, "_za_trace", None)
+                    total_since = state.get("after_win_partner_total_since")
+                    if total_since is None:
+                        total_since = state["after_win_partner_total_since"] = now
+                    # 22回目: 録画に無い見張る戦闘で確かでない勝ちを書いた1戦も180秒（表示の確かめの時間を取る）
+                    total_limit = (float(getattr(self, "ZA_STORY_AFTER_WIN_PARTNER_LIMIT", 60.0))
+                                   if (confirmed_win or recorded_battle or watch_excluded or forced_partner)
+                                   else partner_limit)
+                    if (confirmed_win or recorded_win) and now - float(total_since) >= total_limit:
+                        message = ("[BATTLE_AFTER] {}: partner still out on FIELD {:.0f}s after the {} "
+                                   "-> next step (the win stays)").format(
+                                       battle_flow_key, now - float(total_since),
+                                       "confirmed win" if confirmed_win else "recorded win")
+                        print(message)
+                        if callable(trace):
+                            trace(message)
+                        stray_return = state.get("stray_return")
+                        self._ZA_story_battle_flow_reset(
+                            battle_flow_key, "after_win_partner_limit")
+                        if guri_select_defeat_state:
+                            self._ZA_story_guri_select_defeat_reset(
+                                "battle_after_field")
+                        stray_after = getattr(self, "_ZA_story_battle_stray_after_return", None)
+                        return (stray_after(battle_flow_key, stray_return, prg_ret, end_pictures=endpictures)   # 27回目
+                                if callable(stray_after) else prg_ret)
+                    choice_picture = next((picture for picture in (
+                        "POKEMON_ZA_1_SELECT", "POKEMON_ZA_2_SELECT", "POKEMON_ZA_3_SELECT",
+                        "POKEMON_ZA_4_SELECT", "POKEMON_ZA_HELP_MARKER") if self.image_check(picture)), None)
+                    if choice_picture is not None:
+                        choice_since = state.get("after_win_choice_since")
+                        choice_last = state.get("after_win_choice_last")
+                        if choice_since is None or choice_last is None or now - float(choice_last) > 3.0:
+                            choice_since = state["after_win_choice_since"] = now
+                        state["after_win_choice_last"] = now
+                        if now - float(choice_since) < float(getattr(self, "ZA_STORY_PARTNER_CHOICE_HOLD", 6.0)):
+                            self.wait(0.3)
+                            continue
+                    since = state.get("after_win_partner_since")
+                    last = state.get("after_win_partner_last")
+                    if since is None or last is None or now - float(last) > 3.0:
+                        since = state["after_win_partner_since"] = now
+                    state["after_win_partner_last"] = now
+                    down_after_of = getattr(self, "_ZA_story_partner_down_after", None)
+                    # 22回目（問題D）: 確かでない勝ちを書いた1戦で2秒にするのは、録画で確かめた戦闘と見張らない戦闘（戦闘ごとに
+                    # 決めた勝ちの印）だけ。録画に無い見張る戦闘は10秒
+                    down_after = (float(down_after_of(battle_flow_key, strong=bool(
+                        confirmed_win or forced_partner or (recorded_win and (recorded_battle or watch_excluded)))))
+                        if callable(down_after_of) else 2.0)
+                    if (now - float(since) >= down_after
+                            and now - float(state.get("after_win_partner_down_at") or 0.0) >= 4.0):
+                        first = state.get("after_win_partner_down_at") is None
+                        state["after_win_partner_down_at"] = now
+                        for method_name in ("ZA_MOVE_SEE", "ZA_ZL_ACTION"):
+                            release = getattr(self, method_name, None)
+                            if callable(release):
+                                release("END")
+                        self.etc_sendCommand("Lbutton_down")
+                        if first:
+                            message = ("[BATTLE_AFTER] {}: partner out on FIELD after the {} "
+                                       "-> put it back (down), not a new battle").format(
+                                           battle_flow_key,
+                                           "confirmed win" if confirmed_win else "battle (no confirmed win yet)")
+                            print(message)
+                            if callable(trace):
+                                trace(message)
+                        self.wait(1.0)
+                    else:
+                        self.wait(0.3)
+                    continue
+                # 17回目（確認役 16回目の指摘・問題1）: 手持ちの扱いの途中で地図の判定が1回外れただけでは戦闘へ戻さない（勝ちを
+                # 書いた1戦が新しい1戦になり、戦闘の Step の目的地の印で、勝った後なのに負けを書いて戦闘前へ戻る）。Lv が
+                # 出たまま地図の判定の外れが3秒続いたら戦闘へ戻ったとみる（60秒の上限で戦闘へ戻す時は地図の判定が真なので
+                # ここでは止めない）
+                partner_seen_at = state.get("after_partner_seen_at")
+                # 18回目（確認役 17回目の指摘）: 勝ちを書いた後（確かな勝ち・勝ちを書いた1戦）は、最初に見た Lv で地図の判定が
+                # 外れても、すぐ戦闘へ戻さない（手持ちの欄の出始めなど。戻すと新しい1戦になり、確かな勝ちが外れて、戦闘の
+                # Step の目的地の印で負けを書く）。最初の Lv から3秒は待って見直す
+                # 19回目（確認役 18回目の指摘・条件104）: 見張る戦闘は勝ちの候補の1戦でも同じに3秒待つ（見張る戦闘は戦闘中に
+                # 地図の判定が真にならないので、手持ちの欄の出始めと戦闘の続きを3秒で見分ける）
+                if partner_seen_at is None and (confirmed_win or recorded_win or not watch_excluded or forced_partner):
+                    partner_seen_at = state["after_partner_seen_at"] = time.monotonic()
+                if (partner_seen_at is not None and not partner_field
+                        and time.monotonic() - float(partner_seen_at) < 3.0):
+                    # 19回目（確認役 18回目の指摘・条件113）: Lv が見えている回は、しまえたかを確かめる FIELD の時計を数え直す
+                    state.pop("after_partner_gone_since", None)
+                    state.pop("after_partner_gone_last", None)
+                    self.wait(0.3)
+                    continue
                 # 左下Lv.の再表示はバトル復帰。afterを抜けて戻り先へ返す。
                 state["active_seen"] = True
                 state["result_seen"] = False
                 state["field_result_count"] = 0
                 state["field_result_since"] = None
+                # 23回目（確認役 22回目の指摘・新しい道）: 戦闘の Step の上限の時計は、戻った1戦から数え直す（回数は続ける）
+                for name in ("battle_partner_field_since", "battle_partner_field_last",
+                             "battle_no_display_since", "battle_no_display_last"):
+                    state.pop(name, None)
                 self._ZA_story_battle_flow_mark(
                     battle_flow_key, "ACTIVE_SEEN",
                     "active_level_returned_after_renda")
@@ -24854,8 +29068,53 @@ class ZA_story_Base(ImageProcPythonCommand):
                     black_comment_is_defeat and callable(ready_for_defeat)
                     and ready_for_defeat(battle_flow_key))
                 black_comment_cleared = False
-                for _ in range(10):
+                late_defeat = None
+                black_b_stop = None   # 39回目（条件227・230）: 戻した after で B を途中で止めた理由
+                after_judge = getattr(self, "_ZA_story_battle_after_judge", None)
+                # 12/14 F153（実機 23:29 副画面 TOWER_72）: 黒い会話を負けにする戦闘でも、負けは黒い背景（暗転）の時だけ。
+                # 送る前に毎回、種類ごとの判定で暗転を見る（最初の1回は暗転の途中かもしれないので少し待って見直す）
+                defeat_dark_seen = False
+                # 背景を確かめられた時だけ「明るい背景＝物語」と決める。判定の関数が無い・画面が読めない・判定が失敗した
+                # 時は、従来どおり黒い会話＝負け（12/15 既存のテストの呼び方で戻らなくなったのを受けて）
+                background_checked = False
+                judge = getattr(self, "ZA_battle_judge", None)
+                for press_index in range(10):
                     self.checkIfAlive()
+                    if (black_comment_is_defeat and callable(judge)
+                            and not defeat_dark_seen and not debug_defeat_evidence):
+                        bright_check = getattr(self, "_ZA_story_black_comment_on_bright_background", None)
+                        if press_index == 0 and callable(bright_check):
+                            # 12/15（確認役の4回目の指摘）: 物語にするのは、最初の B の前に「はっきり明るい背景・戦闘中の表示
+                            # なし・負けでない」を 0.3 秒おきに3回確かめた時だけ。確かめられなければ従来どおり負け
+                            background_checked = bool(bright_check(battle_flow_key, state))
+                        if not (press_index == 0 and background_checked):
+                            # B の前に毎回、負けの暗転を見る（送った後に暗くなった時も負けにする）
+                            try:
+                                if self._read_camera_frame() is None:
+                                    raise RuntimeError("no camera frame")
+                                verdict, _source = judge(battle_flow_key, state, confirm_seconds=0.3)
+                            except Exception as error:   # 判定の失敗は従来どおり（黒い会話＝負け）に倒す
+                                print("[BATTLE_AFTER] judge failed: {}".format(error))
+                                verdict = "defeat"
+                            if verdict == "defeat":
+                                defeat_dark_seen = True
+                    if outcome_judge_key and callable(after_judge):
+                        # 12/14 F153（確認役の指摘）: 暗転の途中（背景がまだ黒くない）に見た黒い会話でも、B の前に
+                        # 毎回判定し直す（負けの暗転を B で送って、後の FIELD を勝ちにしない）
+                        verdict, verdict_source = after_judge(outcome_judge_key)
+                        if verdict == "defeat":
+                            late_defeat = verdict_source
+                            break
+                    if safe_options.get("select_b"):
+                        # 39回目（確認役 38回目の指摘・条件227。相談の結果）: 戻した after の黒い会話の B 10回の間も、B の前に毎回
+                        # 選択肢の見本を見る（1回当たれば B を止め、外側の回の選択肢の確かめへ回す。会話の途中で出た4択へ B を送らない）。
+                        # 効きの無い B（選択肢の列と会話の枠が変わらない）が続いた時も止める（条件230）
+                        if self._ZA_story_choice_any_select_visible(looks=1):
+                            black_b_stop = "choice"
+                            break
+                        if self._ZA_story_after_blind_b(battle_flow_key, pause_on_weak=False) is None:
+                            black_b_stop = "no_effect"
+                            break
                     self.pressRep(
                         Button.B, repeat=1, duration=0.15,
                         wait=0.0, interval=0.1)
@@ -24865,10 +29124,41 @@ class ZA_story_Base(ImageProcPythonCommand):
                         black_comment_cleared = True
                         break
 
+                if late_defeat is not None:
+                    retry_state = self._ZA_story_battle_after_defeat(
+                        battle_flow_key, state, bkprg_ret, late_defeat, sleeptime)
+                    if retry_state is None:
+                        continue   # 負けても先へ進む戦闘（rebattle=0）は送り続け、FIELD で次へ
+                    return retry_state
+
                 if not black_comment_cleared:
                     # Bを10回送っても残る黒Commentは、敗戦画面ではなく
                     # アイテム使用時の黒Commentとして扱う。Aで閉じるが
                     # RETRY_ENTRYへは変更せず、同じafter処理を継続する。
+                    # 38回目（確認役 37回目の指摘・条件220・221。相談の結果）: select_b（戻した後の4択で終わる after）の間は、1〜4択の
+                    # 見本が0.3秒あけた2回のどちらかで当たれば A を押さない（黒い会話の見本だけが当たる4択の項目を選ばない）。この回は
+                    # 何も押さず、次の回の連打が4択の見本（終わりの絵）・十字の上の確かめで扱う
+                    # 39回目（確認役 38回目の指摘・条件220・227・230。相談の結果）: B を途中で止めた回（選択肢の見本が当たった・
+                    # 効きの無い B が続いた）と、選択肢の本物の位置に見本が弱く当たる回（見本の外れる4択の疑い。クリア回の黒い会話の
+                    # 画面では、本物の位置で 0.65 以上は無い）も A を押さない
+                    black_reason = black_b_stop if safe_options.get("select_b") else None
+                    if safe_options.get("select_b") and black_reason is None:
+                        if self._ZA_story_choice_any_select_visible(looks=2):
+                            black_reason = "choice"
+                        elif self._ZA_story_choice_weak_visible():
+                            black_reason = "weak_choice"
+                    if black_reason is not None:
+                        noted_key = "after_black_choice_noted_{}".format(black_reason)
+                        if not state.get(noted_key):
+                            state[noted_key] = True
+                            message = ("[BATTLE_AFTER] {}: black comment stayed ({}) -> no A "
+                                       "(the choice is checked next)").format(battle_flow_key, black_reason)
+                            print(message)
+                            trace = getattr(self, "_za_trace", None)
+                            if callable(trace):
+                                trace(message)
+                        self.wait(max(0.1, float(sleeptime)))
+                        continue
                     self.pressRep(
                         Button.A, repeat=1, duration=0.15,
                         wait=0.0, interval=0.1)
@@ -24879,7 +29169,80 @@ class ZA_story_Base(ImageProcPythonCommand):
                         return guri_select_defeat_state
                     continue
 
-                if black_comment_is_defeat:
+                strong_win = getattr(self, "ZA_battle_outcome_strong_win", None)
+                story_after_win = bool(
+                    black_comment_is_defeat and callable(strong_win)
+                    and strong_win(battle_flow_key))
+                if story_after_win:
+                    # 2026-12-14 F153: 確かな印で勝った後の黒い会話は物語（負けにしない）。閉じて同じ after を続ける。
+                    # W ランク戦（ZA_STORY_BATTLE_STORY_AFTER_WIN_BACK）は、従来どおり戦闘前へ戻す（記録は勝ちのまま）
+                    back_to_before = str(battle_flow_key) in (
+                        getattr(self, "ZA_STORY_BATTLE_STORY_AFTER_WIN_BACK", ()) or ())
+                    trace = getattr(self, "_za_trace", None)
+                    message = ("[BATTLE_AFTER] {} black comment after confirmed win: "
+                               "story, not defeat{}".format(
+                                   battle_flow_key,
+                                   " -> back to {} as before".format(bkprg_ret)
+                                   if back_to_before else ""))
+                    print(message)
+                    if callable(trace):
+                        try:
+                            trace(message)
+                        except Exception:
+                            pass
+                    if back_to_before:
+                        state["active_seen"] = False
+                        state["result_seen"] = False
+                        state["field_result_count"] = 0
+                        state["field_result_since"] = None
+                        self._ZA_story_battle_flow_mark(
+                            battle_flow_key, "RETRY_ENTRY",
+                            "story_after_win_back_to_before")
+                        return bkprg_ret
+                if (black_comment_is_defeat and not story_after_win and background_checked
+                        and not (defeat_dark_seen or debug_defeat_evidence
+                                 or state.get("defeat_seen"))):
+                    # 12/14 F153（実機 23:29 副画面 TOWER_72）: でっけえホルビーに勝った後の「サイドミッションをすべて
+                    # 解決しました」は、明るい背景の黒い会話（物語）。暗転を見ていなければ負けにしない（直す前は負けと書いて
+                    # TOWER_71 へ戻り、2分後の時間切れで TOWER_74 へ進んでいた）。勝ちとして書き、W ランク戦は従来どおり
+                    # 戦闘前へ、ほかは同じ after を続ける（FIELD で次へ。TOWER_72 は取り違えても 78 の確認で再戦する）
+                    note = getattr(self, "ZA_battle_outcome_note", None)
+                    last_result = getattr(self, "ZA_battle_outcome_last_result", None)
+                    previous_result = last_result(battle_flow_key) if callable(last_result) else None
+                    # 23回目（確認役 22回目の指摘・小さな穴）: 戦闘の Step の上限で渡した1戦（after_partner_forced）と、録画に無い
+                    # 戦闘で勝ちの候補の後に手持ちを扱った1戦（after_partner_unknown）は、ここでも勝ちと書かず「不明」（after の
+                    # FIELD・終わりの絵と同じ）
+                    # 24回目（確認役 23回目の指摘・条件143）: 上限の回数が残る1戦も同じ
+                    unsure = getattr(self, "_ZA_story_battle_result_unsure", None)   # 25回目: 戻した後の1戦も同じ
+                    if (state.get("after_partner_forced") or state.get("after_partner_unknown")
+                            or int(state.get("battle_step_limit_count") or 0) > 0
+                            or (callable(unsure) and unsure(battle_flow_key, state))):
+                        if callable(note) and previous_result not in ("win", "defeat", "unknown"):
+                            note(None, "unknown", "black_comment_story_after_partner", key=battle_flow_key)
+                    elif callable(note) and previous_result not in ("win", "defeat"):
+                        note(None, "win", "black_comment_story_after_result",
+                             key=battle_flow_key)
+                    message = ("[BATTLE_AFTER] {} black comment without the defeat screen: "
+                               "story, not defeat").format(battle_flow_key)
+                    print(message)
+                    trace = getattr(self, "_za_trace", None)
+                    if callable(trace):
+                        try:
+                            trace(message)
+                        except Exception:
+                            pass
+                    if str(battle_flow_key) in (
+                            getattr(self, "ZA_STORY_BATTLE_STORY_AFTER_WIN_BACK", ()) or ()):
+                        state["active_seen"] = False
+                        state["result_seen"] = False
+                        state["field_result_count"] = 0
+                        state["field_result_since"] = None
+                        self._ZA_story_battle_flow_mark(
+                            battle_flow_key, "RETRY_ENTRY",
+                            "story_after_win_back_to_before")
+                        return bkprg_ret
+                    continue
+                if black_comment_is_defeat and not story_after_win:
                     complete_defeat = getattr(
                         self, "_ZA_story_battle_debug_complete_defeat", None)
                     if callable(complete_defeat):
@@ -25024,6 +29387,7 @@ class ZA_story_Base(ImageProcPythonCommand):
                         return True
                     elif self.image_check(selected_pic):
                         selected_out_check=1
+                        self._za_comment_out_selected = selected_pic  # 12/18 F153: 選んだ選択肢を残す（GURI_120 がエレベーターの3択を選んだかを見る）
                         self.wait(1.0)
                         for i in range(selected_target):
                             self.etc_sendCommand("Lbutton_down")
@@ -25041,6 +29405,7 @@ class ZA_story_Base(ImageProcPythonCommand):
                         #選択肢チェックのタイミングがずれたようにフォローする
                         if self.image_check(selected_pic):
                             selected_out_check=1
+                            self._za_comment_out_selected = selected_pic  # 12/18 F153: 選んだ選択肢を残す（GURI_120 がエレベーターの3択を選んだかを見る）
                             self.wait(1.0)
                             for i in range(selected_target):
                                 self.etc_sendCommand("Lbutton_down")
@@ -25056,6 +29421,7 @@ class ZA_story_Base(ImageProcPythonCommand):
                             #選択肢チェックのタイミングがずれたようにフォローする
                             if self.image_check(selected_pic):
                                 selected_out_check=1
+                                self._za_comment_out_selected = selected_pic  # 12/18 F153: 選んだ選択肢を残す（GURI_120 がエレベーターの3択を選んだかを見る）
                                 self.wait(1.0)
                                 for i in range(selected_target):
                                     self.etc_sendCommand("Lbutton_down")
@@ -25114,8 +29480,12 @@ class ZA_story_Base(ImageProcPythonCommand):
         if bool(getattr(self, "LEVEL_SUPPORT_HELPER", False)):
             return bool(self.image_check("POKEMON_ZA_FIELD") or self.image_check("POKEMON_ZA_FIELD_BACK")
                         or self.image_check("POKEMON_ZA_DEAD"))
+        # 2枠目ヤヤコマ・3枠目ホルビーでも通す（2026-12-11 ユーザー指定・F150）。ワニノコを出したまま
+        # （1枠目がボールのアイコン）だと、壁際や画面が暗い時にボールのアイコンが閾値に届かず、
+        # 1_STORY_OUT_HOTEL_Z_19 で入力なしのまま回り続けた（BATTLE 0.667/0.75・ヤヤコマ 0.931・ホルビー 0.959）。
         if ( ((mode==0 and (self.image_check("POKEMON_ZA_FIELD_W") or self.image_check("POKEMON_ZA_FIELD_BACK_W"))) or mode==1)
-            and (self.image_check("POKEMON_ZA_MERIP_ICON_GET5") or self.image_check("POKEMON_ZA_BATTLE") or self.image_check("POKEMON_ZA_WANINOKO_ICON") or self.image_check("POKEMON_ZA_ODAIRU_ICON") or self.image_check("POKEMON_ZA_ABSOL_ICON") or self.image_check("POKEMON_ZA_DEAD"))):
+            and (self.image_check("POKEMON_ZA_MERIP_ICON_GET5") or self.image_check("POKEMON_ZA_BATTLE") or self.image_check("POKEMON_ZA_WANINOKO_ICON") or self.image_check("POKEMON_ZA_ODAIRU_ICON") or self.image_check("POKEMON_ZA_ABSOL_ICON") or self.image_check("POKEMON_ZA_DEAD")
+                 or self.image_check("POKEMON_ZA_YAYAKOMA_ICON_GET2") or self.image_check("POKEMON_ZA_HORUBII_ICON_GET3"))):
             return True
         else:
             return False
@@ -26430,6 +30800,7 @@ class ZA_story_Base(ImageProcPythonCommand):
         self._za_first_battle_started = False
         self._za_first_battle_confirm_count = 0
         self._za_story_battle_flows = {}
+        self._za_story_battle_target_a = {}   # 29回目
         # BATTLE_DEBUGはCommands 1実行内で各敗戦対応バトルを1回だけ
         # 強制敗戦にする。ゲーム再起動では消さず、Commands再実行で戻す。
         self._za_battle_debug_states = {}
@@ -26528,6 +30899,14 @@ class ZA_story_Base(ImageProcPythonCommand):
             main_state, story_state, count, self.ZA_STORY_STEP_ERROR_LIMIT,
             type(error).__name__, error))
         traceback.print_exc()
+        # 2026-12-14 F153（見張りなしの通し）: print はログに残らないので、吸収した例外を記録にも残す
+        # （「エラー時の記録」が ON の時だけ書かれる）。通しの後に、どの Step で何回立て直したかを追えるように
+        trace = getattr(self, "_za_trace", None)
+        if callable(trace):
+            trace("[ZA_STEP_ERROR_RECOVERY] count={}/{} error={}: {}{}".format(
+                count, self.ZA_STORY_STEP_ERROR_LIMIT, type(error).__name__,
+                str(error)[:200],
+                " -> stop" if count > self.ZA_STORY_STEP_ERROR_LIMIT else ""))
         if count > self.ZA_STORY_STEP_ERROR_LIMIT:
             print("[ZA_STEP_ERROR_RECOVERY] 同じStepで例外が続くため停止します")
             return False
@@ -26568,9 +30947,12 @@ class ZA_story_Base(ImageProcPythonCommand):
         self._za_movement_a_pending = None
         self._za_story_event_entry_pending_recovery = None
         self._za_story_battle_flows = {}
+        self._za_story_battle_target_a = {}   # 29回目
         setattr(self, attribute, target)
         print("[ZA_STEP_ERROR_RECOVERY] ゲーム再起動後 {} -> {}".format(
             story_state, target))
+        if callable(trace):
+            trace("[ZA_STEP_ERROR_RECOVERY] game reset {} -> {}".format(story_state, target))
         return True
 
     ######################################################
@@ -26736,7 +31118,11 @@ class ZA_story_Base(ImageProcPythonCommand):
     # MAIN_5_D_LANK FUNCTION
     ######################################################
     def main_5_d_lank(self):
+        # 12/18 F155: 1番目（オーダイル）が倒れたら、マップ移動の前にリセットして区間の始めへ（負けの戻しの途中は任せる）
+        odairu_down = self._5_story_karasuba_odairu_down_recovery(
+            self._5_story_current_state)
         karasuba_black_recovery = (
+            odairu_down if odairu_down is not None else
             self._5_story_karasuba_69_95_black_comment_recovery(
                 self._5_story_current_state))
         if karasuba_black_recovery is not None:
@@ -27489,6 +31875,10 @@ class ZA_story_Base(ImageProcPythonCommand):
             flow_state.pop("result_comment_pending", None)
             flow_state.pop("complete_banner_since", None)
             print("[FARST_BATTLE] COIN -> FARST_BATTLE_END")
+            # 2026-12-14 F153: 初戦の専用の出口も勝ち負けを記録する（12/14 の通しで初戦の勝ち・負けが記録に無かった）
+            _note = getattr(self, "ZA_battle_outcome_note", None)
+            if callable(_note):
+                _note(None, "win", "coin", key="1_STORY_FARST_BATTLE")
             return "1_STORY_FARST_BATTLE_END"
         if supplemental_mode and self._za_mission_complete_banner():
             since = flow_state.setdefault("complete_banner_since", time.monotonic())
@@ -27496,6 +31886,9 @@ class ZA_story_Base(ImageProcPythonCommand):
                 flow_state.pop("result_comment_pending", None)
                 flow_state.pop("complete_banner_since", None)
                 print("[FARST_BATTLE] COMPLETE banner (no text) -> FARST_BATTLE_END")
+                _note = getattr(self, "ZA_battle_outcome_note", None)
+                if callable(_note):
+                    _note(None, "win", "complete_banner", key="1_STORY_FARST_BATTLE")
                 return "1_STORY_FARST_BATTLE_END"
             return "1_STORY_FARST_BATTLE"
         flow_state.pop("complete_banner_since", None)
@@ -27540,6 +31933,10 @@ class ZA_story_Base(ImageProcPythonCommand):
                     "1_STORY_FARST_BATTLE", "first_battle_defeat",
                     picture="FIRST_BATTLE_DEFEAT_OR_RETRY")
             # BATTLE_DEBUGの敗戦確認・完了記録を維持し、勝利後Stepへ進ませない。
+            # 2026-12-14 F153: 初戦の負けも記録する（専用の出口のため印を通らない）
+            _note = getattr(self, "ZA_battle_outcome_note", None)
+            if callable(_note):
+                _note(None, "defeat", "first_battle_defeat", key="1_STORY_FARST_BATTLE")
             self._ZA_story_battle_flow_reset(
                 "1_STORY_FARST_BATTLE", "first_battle_defeat")
             return "1_STORY_FARST_BATTLE_LOSE"
@@ -27556,6 +31953,9 @@ class ZA_story_Base(ImageProcPythonCommand):
                 if now - since >= 3.0:
                     flow_state.pop("complete_since", None)
                     print("[FARST_BATTLE] COMPLETE stays without coins -> FARST_BATTLE_END")
+                    _note = getattr(self, "ZA_battle_outcome_note", None)
+                    if callable(_note):
+                        _note(None, "win", "complete_stays", key="1_STORY_FARST_BATTLE")
                     return "1_STORY_FARST_BATTLE_END"
             else:
                 flow_state.pop("complete_since", None)
@@ -27971,6 +32371,10 @@ class ZA_story_Base(ImageProcPythonCommand):
             if check:
                 self.wait(0.2)
             if self.image_check("POKEMON_ZA_BATTLE_ACTIVE_LEVEL"):
+                # 12/15 F153（16回目。確認役 15回目の指摘）: Lv と地図の判定（左下の手持ちの欄・戦闘の表示なし）が同時なら、
+                # 戦闘の後に手持ちが出たままのフィールド。戦闘中とせず攻撃しない（_ZA_story_third_battle_partner_out がしまう）
+                if self.image_check("POKEMON_ZA_NO_BATTLE_FIELD_HARD_CHECK"):
+                    return False
                 continue
             if (not self.image_check("POKEMON_ZA_BATTLE")
                     or self.image_check("POKEMON_ZA_NO_BATTLE_FIELD_HARD_CHECK")
@@ -27985,11 +32389,57 @@ class ZA_story_Base(ImageProcPythonCommand):
                 return False
         return True
 
+    def _ZA_story_third_battle_partner_out(self):
+        """12/15 F153（16回目。確認役 15回目の指摘）: 3戦目の後に手持ちが出たまま（Lv と地図の判定が同時）か。
+
+        真なら攻撃せずに THIRD_BATTLE_END に留まる。2秒続いたら十字の下でしまう（4秒おき）。しまえないまま60秒経ったら
+        偽（従来の流れ。Lv と地図の判定が同時の間は戦闘中としないので、攻撃はしない）。
+        """
+        if not (self.image_check("POKEMON_ZA_BATTLE_ACTIVE_LEVEL")
+                and self.image_check("POKEMON_ZA_NO_BATTLE_FIELD_HARD_CHECK")):
+            return False
+        now = time.monotonic()
+        trace = getattr(self, "_za_trace", None)
+        since = getattr(self, "_za_third_partner_since", None)
+        last = getattr(self, "_za_third_partner_last", None)
+        if since is None or last is None or now - float(last) > 3.0:
+            since = self._za_third_partner_since = now
+            self._za_third_partner_down_at = None
+            self._za_third_partner_limit_noted = False
+        self._za_third_partner_last = now
+        if now - float(since) >= 60.0:
+            if not getattr(self, "_za_third_partner_limit_noted", False):
+                self._za_third_partner_limit_noted = True
+                message = ("[BATTLE_AFTER] 1_STORY_THIRD_BATTLE: partner still out on FIELD {:.0f}s "
+                           "-> as before (no attack)").format(now - float(since))
+                print(message)
+                if callable(trace):
+                    trace(message)
+            return False
+        down_at = getattr(self, "_za_third_partner_down_at", None)
+        if now - float(since) >= 2.0 and (down_at is None or now - float(down_at) >= 4.0):
+            self._za_third_partner_down_at = now
+            self.etc_sendCommand("Lbutton_down")
+            if down_at is None:
+                message = ("[BATTLE_AFTER] 1_STORY_THIRD_BATTLE: partner out on FIELD after the battle "
+                           "-> put it back (down), no attack")
+                print(message)
+                if callable(trace):
+                    trace(message)
+            self.wait(1.0)
+        else:
+            self.wait(0.3)
+        return True
+
     def _1_story_third_battle_end(self):
         ### AUTO_SAVE_POINT
         # 3rdバトルの相手は2匹。1匹目（ポカブ）を倒した後の会話を戦闘結果として
         # このStepへ来るため、2匹目との戦闘中はここで A/B 攻撃を続ける
         # （以前はB連打で会話送りを続けるだけで、2匹目に攻撃しなかった。2026-10-31 実機）。
+        # 12/15 F153（16回目。確認役 15回目の指摘）: 戦闘の後に手持ちが出たまま（Lv と地図の判定が同時）なら攻撃しない
+        partner_out = getattr(self, "_ZA_story_third_battle_partner_out", None)
+        if callable(partner_out) and partner_out():
+            return "1_STORY_THIRD_BATTLE_END"
         if self._1_story_third_battle_in_progress():
             setattr(self, "_za_battle_missing_field_count_cocp", 0)
             self.ZA_battle_coCp_noloop(Xaction=0,Aaction=1,Yaction=0,Baction=1)
@@ -27999,6 +32449,12 @@ class ZA_story_Base(ImageProcPythonCommand):
             result = self.ZA_renda_button(rendabutton='B', endpicture='POKEMON_ZA_NO_BATTLE_FIELD_HARD_CHECK', sub_button='A', sub_picture='POKEMON_ZA_2_SELECT', sub2_button='A', sub2_picture='POKEMON_ZA_HELP_MARKER', timeout_seconds=600.0,
                                           interrupt_callback=lambda: "resume_combat" if self._1_story_third_battle_in_progress() else None) #FIELDから変更 "POKEMON_ZA_HELP_MARKER"
             if result is True:
+                # 2026-12-14 F153: 3戦目は戦闘後が独自なので、2匹目の後の会話を送り切った所で勝ちを記録する
+                # （負けても先へ進む戦闘。今の1戦で負けを見ていれば勝ちにしない）
+                _last = getattr(self, "ZA_battle_outcome_last_result", None)
+                _note = getattr(self, "ZA_battle_outcome_note", None)
+                if callable(_note) and (not callable(_last) or _last("1_STORY_THIRD_BATTLE") != "defeat"):
+                    _note(None, "win", "white_comment_field_after", key="1_STORY_THIRD_BATTLE")
                 return "1_STORY_OUT_HOTEL_Z_1"
             return "1_STORY_THIRD_BATTLE_END"
         elif self.image_check("POKEMON_ZA_HELP_MARKER"):#TODO
@@ -29885,6 +34341,10 @@ class ZA_story_Base(ImageProcPythonCommand):
         print(
             "[OUT_HOTEL_Z_40] recovery restart: {} -> "
             "1_STORY_WANINOKO_SKILL_CHANGE3".format(reason))
+        # 2026-12-14 F153: print はログに残らないので理由を記録にも残す（12/14 の通しで出口の印が20回見つからずやり直した）
+        trace = getattr(self, "_za_trace", None)
+        if callable(trace):
+            trace("[OUT_HOTEL_Z_40] recovery restart: {} -> 1_STORY_WANINOKO_SKILL_CHANGE3".format(reason))
         self._za_reset_debug_next_game_reset_site = (
             "1_STORY_OUT_HOTEL_Z_40:recovery")
         self.ZA_gamereset()
@@ -30519,6 +34979,8 @@ class ZA_story_Base(ImageProcPythonCommand):
             self.wait(0.5)
             def _after_checked_a_1():
                 self.pressRep(Button.A, repeat=1, duration=0.15, wait=0.5, interval=0.1)
+                # 29回目（案 Y）: 話しかけの印を確かめて目当て（タウニー）へ押した A。戦闘前（Z_83）が会話を見落とした時に使う
+                self._ZA_story_battle_target_a_mark("1_STORY_OUT_HOTEL_Z_83")
                 return "1_STORY_OUT_HOTEL_Z_83"
             return self.ZA_story_checked_movement_action(
                 '_1_story_out_hotel_z_82', ('POKEMON_ZA_CHAT_MARKER',),
@@ -33608,6 +38070,18 @@ class ZA_story_Base(ImageProcPythonCommand):
             self.ZA_move(35, 3.3, wait=0.5, route="2_STORY_TOWER_70")
             self.wait(1.0)
             def _after_checked_a_1():
+                # 12/15 F153 確認役: 話しかけるとそのまま戦闘になり、TOWER_71 の先頭合わせは会話中（FIELD でない）で働かない。
+                # 1戦目から6番（ZA_PARTY_LEAD_FIXED）で戦うよう、話しかける前の FIELD で合わせる
+                keep_lead = getattr(self, "_ZA_story_party_keep_lead", None)
+                if callable(keep_lead):
+                    slot = keep_lead("2_STORY_TOWER_72")
+                    # 11回目（確認役 10回目の指摘）: 合っていた時・読めなかった時も残す（実機で条件55を確かめる）
+                    message = "[PARTY_LEAD] 2_STORY_TOWER_70: before talking -> slot {}".format(
+                        "unreadable" if slot is None else slot + 1)
+                    print(message)
+                    trace = getattr(self, "_za_trace", None)
+                    if callable(trace):
+                        trace(message)
                 self.pressRep(Button.A, repeat=1, duration=0.15, wait=0.5, interval=0.1)
                 self.wait(1.0)
                 return "2_STORY_TOWER_71"
@@ -34579,7 +39053,22 @@ class ZA_story_Base(ImageProcPythonCommand):
         )
     
     def _2_story_absol_move13(self):
-        return self.ZA_story_Template_battle_after_renda_route(bkprg_ret="2_STORY_ABSOL_MOVE12",prg_ret="2_STORY_ABSOL_MOVE14")
+        ret = self.ZA_story_Template_battle_after_renda_route(bkprg_ret="2_STORY_ABSOL_MOVE12",prg_ret="2_STORY_ABSOL_MOVE14")
+        # 2026-12-16 F153 条件234（副画面で 05:42〜06:35 に実機で回り続けた）: MOVE12 の対人戦は負けると物語が進まず
+        # （クエーサー社の前に戻され、移動スポット「クエーサー社」が登録されない）、MOVE15 の地図移動がホテル シュールリッシュへ
+        # 飛んで MOVE14〜16 を回り続ける。この1戦で負けを書いた時（ZA_battle_outcome_last_result。次の1戦が始まると消える）は、
+        # 11/18 の立て直しと同じ MOVE9（レストランへの地図移動→クエーサー社へ歩く）から戦い直す。勝った時・結果が無い時は今までどおり
+        if ret == "2_STORY_ABSOL_MOVE14":
+            last_result = getattr(self, "ZA_battle_outcome_last_result", None)
+            if callable(last_result) and last_result("2_STORY_ABSOL_MOVE12") == "defeat":
+                message = ("[BATTLE_FLOW] 2_STORY_ABSOL_MOVE12: defeat -> battle again from 2_STORY_ABSOL_MOVE9 "
+                           "(the Quasar spot is registered only after a win)")
+                print(message)
+                trace = getattr(self, "_za_trace", None)
+                if callable(trace):
+                    trace(message)
+                return "2_STORY_ABSOL_MOVE9"
+        return ret
     
     def _2_story_absol_move14(self):
         ### AUTO_SAVE_POINT
@@ -36013,14 +40502,605 @@ class ZA_story_Base(ImageProcPythonCommand):
         return self.ZA_story_Template_battle_after_renda_route(bkprg_ret="3_STORY_CANARI_37",prg_ret="3_STORY_CANARI_39",endpicture="POKEMON_ZA_4_SELECT")
     
     def _3_story_canari_39(self):
-        if self.image_check("POKEMON_ZA_4_SELECT"):
+        # 35回目（確認役 34回目の指摘・条件202。相談の結果）: 4択と一緒に戦闘中の様子が映る時は、戦闘中の4択の誤一致とみて押さない
+        # （戦闘の Step の見張りが戦闘の途中で渡した時に、戦闘中に下と A を送って先へ進まない）。下の出口の判断へ
+        # 36回目（確認役 35回目の指摘・問題5・条件210。相談の結果）: 戦闘中の様子は表示（逃げるの印・相手のボールの列）だけで見る（Lv が
+        # 1コマ外れた回に押さない）
+        # 37回目（確認役 36回目の指摘・条件218）: 押す前の表示は3コマ（0.15秒あけて）見る（BALL の一致度は閾値0.95 に対して0.955〜0.961 で
+        # 余裕が小さく、1コマだけでは取りこぼす）
+        if self.image_check("POKEMON_ZA_4_SELECT") and not self._ZA_story_canari39_battle_visible(looks=3):
+            self._za_canari39_wait = None   # 35回目: 4択を見た。待ちの時計は終わり
+            self._za_canari39_rounds = None   # 36回目: 出口を続けて使った回数も終わり
+            self._za_canari39_no_sign_resets = 0   # 38回目: 跡の無い出口でゲームを戻した回数も終わり
             for i in range(3):
                 self.etc_sendCommand("Lbutton_down")
                 self.wait(0.3)
             self.pressRep(Button.A, repeat=1, duration=0.15, wait=0.5, interval=0.1)
             return "3_STORY_CANARI_40"
+        # 35回目（確認役 34回目の指摘・条件202。相談の結果）: 4択が出ないままの時の出口（戦闘を飛ばして来た時に4択を待ち続けない）
+        exit_step = self._ZA_story_canari39_exit()
+        if exit_step:
+            return exit_step
         return "3_STORY_CANARI_39"
-    
+
+    def _ZA_story_canari39_battle_visible(self, looks=1):
+        """35回目: 戦闘の Lv と、戦闘中の表示（逃げるの印・相手のボールの列）がどちらも映るか。
+        36回目（確認役 35回目の指摘・問題5・条件210。相談の結果）: 表示だけで見る（Lv は要らない。戦闘中に Lv が1コマ外れた回の4択の誤一致で
+        押さない。クリア回の勝ち負けの場面の画面627枚では、表示は戦闘の後の画面209枚で一度も当たらず、戦闘中に Lv が無く表示だけが
+        当たった画面は10枚あった）。
+        37回目（確認役 36回目の指摘・条件218）: looks 回（0.15秒あけて）見て、1回でも表示が見えれば真（押す前の守りは3回）。"""
+        for look in range(max(1, int(looks))):
+            if look:
+                self.wait(0.15)
+            if self.image_check("POKEMON_ZA_ESCAPE") or self.image_check("POKEMON_ZA_BATTLE_BALL_CHECK"):
+                return True
+        return False
+
+    def _ZA_story_canari39_exit(self):
+        """35回目（確認役 34回目の指摘・条件202。Fable（推論「低」）の勧めを元に、after の作りに合わせた）: CANARI_39 は4択を待つだけで
+        出口が無く、戦闘の Step の見張りが戦闘を飛ばして渡すと止まる。
+        - 戦闘中の表示が0.4秒あけて2回続けて見えたら、時計を待たず CANARI_37（戦闘の Step）へ戻す（入力なしでやられ続けない）。
+          36回目: 表示だけで見る（Lv は要らない）。
+        - 4択が出ないまま ZA_STORY_CANARI39_CHOICE_SECONDS（60秒）たったら、FIELD なら CANARI_36（戦闘前。相手へ近づき直して話しかける）
+          へ、それ以外（会話など）なら CANARI_38（after。会話を送り、4択で CANARI_39 へ戻す）へ戻す。FIELD で CANARI_38 へ戻すと、after は
+          FIELD を「勝って先へ」とみて CANARI_39 へ返し、行き来が続く。
+        呼び出しの間が10秒より空いたら時計を数え直す（別の Step から入り直した）。
+        36回目（確認役 35回目の指摘・問題1・3・条件206〜208。相談の結果）:
+        - どの出口（37・36・38）でも、戻す前に入り直す1戦へ印を付ける（_ZA_story_canari39_back_mark。本当の戦闘を見るまで勝ちと
+          書かない・戦闘前は4択に A を押さない）。
+        - 勝ち・負けの記録も4択も戦闘も無いまま、60秒の出口を ZA_STORY_CANARI39_FIELD_EXIT_LIMIT 回（3回）続けて使い、その回が FIELD なら、
+          4択は済んだ（物語が先へ進んだ）とみて CANARI_40 へ進む（不明と書く。戦闘前の600秒と CANARI_39 の60秒を回り続けない）。
+          FIELD でない回は今までどおり after へ（会話を送る。4択の見本が外れ続ける本物の4択を飛ばさない）。
+        37回目（確認役 36回目の指摘・条件214。相談の結果）: CANARI_40 へ進むのは、Canari 戦を済ませた跡がある時だけ。跡は、ゲームを最後に戻した
+        後の CANARI_37 の結果の記録が「勝ち」か、after・戦闘の Step が4択の見本を確かめて止まった（source が endpicture_after・
+        target_only_end_picture で始まる。4択は目当ての戦闘の後にだけ出る）こと。ほかの「不明」と「負け」は跡にしない（負けの後に戦闘前が
+        戦闘を始められず、120秒の立て直しをくり返すうちに3回目の出口へ
+        来た時に、Canari 戦と4択を飛ばさない）。跡が無ければ35回目どおり戦闘前へ戻し続ける（記録に残す）。
+        38回目（確認役 37回目の指摘・条件222・223。Fable（推論「低」）の勧めを元にした）:
+        - 跡に、after・戦闘前・戦闘の Step が4択の見本（POKEMON_ZA_4_SELECT）を確かめた時刻（_ZA_story_end_picture_evidence）も使う
+          （勝ち負けの記録は、20秒以内の同じ結果を捨てる・同じ1戦の不明を after が書き直さない・戦闘前の渡しが何も書かない、のため
+          跡が抜けていた）。
+        - ゲームを戻した時刻は、立て直しの片づけ（_za_canari39_reset_at）と ZA_gamereset の始め（_za_story_game_reset_at）の遅い方。
+          それより前の跡と出口の回数は使わない（手持ちが出たままの戻しなど、片づけを通らない戻しでも）。
+        - 跡の無いまま3回目の FIELD の出口に来たら、ゲームを戻して（ZA_gamereset。ZA_STORY_CANARI39_NO_SIGN_RESET_LIMIT 回＝1回まで）
+          CANARI_36 へ戻す（立ち位置のずれで話しかけられないだけなら、戻した後に戦えて跡が付く）。戻した後も跡の無いまま3回目の
+          FIELD の出口に来たら、Canari 戦と4択は済んだ（物語が先へ進んだ）とみて CANARI_40 へ進む（不明と書く）。戦闘前の600秒と
+          CANARI_39 の60秒を回り続けない。
+        39回目（確認役 38回目の指摘・条件231。相談の結果）: ゲームを戻した後は CANARI_36 でなく CANARI_29（ResetDebug の表のゲームの
+        戻り先。セーブの位置と昼）から通し直す（_ZA_story_choice_stuck_reset。戻した after の時間切れと同じ数で数える）。
+        戻す Step か None を返す。"""
+        now = time.monotonic()
+        wait_state = getattr(self, "_za_canari39_wait", None)
+        if not isinstance(wait_state, dict) or now - float(wait_state.get("last") or 0.0) > 10.0:
+            wait_state = self._za_canari39_wait = {"since": now, "last": now}
+        wait_state["last"] = now
+        trace = getattr(self, "_za_trace", None)
+        if self._ZA_story_canari39_battle_visible():
+            self.wait(0.4)
+            if self._ZA_story_canari39_battle_visible():
+                self._za_canari39_wait = None
+                self._za_canari39_rounds = None   # 36回目: 戦闘を見た。出口を続けて使った回数は終わり
+                self._za_canari39_no_sign_resets = 0   # 38回目: 跡の無い出口でゲームを戻した回数も終わり
+                exits = self._za_canari39_exits = int(getattr(self, "_za_canari39_exits", 0) or 0) + 1
+                message = ("[BATTLE_FLOW] 3_STORY_CANARI_39: the battle display seen twice while waiting for the choice "
+                           "-> back to 3_STORY_CANARI_37 ({} time(s) in this run)").format(exits)
+                print(message)
+                if callable(trace):
+                    trace(message)
+                self._ZA_story_canari39_back_mark("3_STORY_CANARI_37", "canari39_battle")   # 36回目
+                return "3_STORY_CANARI_37"
+        limit = float(getattr(self, "ZA_STORY_CANARI39_CHOICE_SECONDS", 60.0) or 60.0)
+        waited = now - float(wait_state["since"])
+        if waited < limit:
+            return None
+        self._za_canari39_wait = None
+        field = self.image_check("POKEMON_ZA_NO_BATTLE_FIELD_HARD_CHECK")
+        exit_step = "3_STORY_CANARI_36" if field else "3_STORY_CANARI_38"
+        exits = self._za_canari39_exits = int(getattr(self, "_za_canari39_exits", 0) or 0) + 1
+        # 36回目: 勝ち・負けの記録の無いまま続けて使った出口の回数（前の出口の後に勝ち・負けを書いたら数え直す）
+        # 37回目: Canari 戦を済ませた跡（rounds["done"]）も一緒に持つ（ゲームを最後に戻した時刻より前の記録は跡にしない）
+        key = "3_STORY_CANARI_37"
+        last = (getattr(self, "_za_battle_outcome_last", None) or {}).get(key) or {}
+        last_at = float(last.get("at") or 0.0)
+        # 38回目（確認役 37回目の指摘・条件223）: ゲームを戻した時刻は、立て直しの片づけと ZA_gamereset の始めの遅い方
+        reset_at = max(float(getattr(self, "_za_canari39_reset_at", 0.0) or 0.0),
+                       float(getattr(self, "_za_story_game_reset_at", 0.0) or 0.0))
+        source = str(last.get("source") or "")
+        # 38回目（確認役 37回目の指摘・条件223）: 4択の見本を確かめた時刻（勝ち負けの記録とは別）も跡にする
+        seen_at = float((getattr(self, "_za_story_end_picture_seen_at", None) or {}).get(key) or 0.0)
+        last_done = bool((last_at > reset_at
+                          and (last.get("result") == "win"
+                               or source.startswith("endpicture_after")
+                               or source.startswith("target_only_end_picture")))
+                         or seen_at > reset_at)
+        rounds = getattr(self, "_za_canari39_rounds", None)
+        newer = isinstance(rounds, dict) and last_at > float(rounds.get("at") or 0.0)
+        # 38回目（確認役 37回目の指摘・条件223）: ゲームを戻した後の最初の出口は、回数と跡を数え直す（片づけを通らない戻しの後も）
+        stale = isinstance(rounds, dict) and float(rounds.get("at") or 0.0) < reset_at
+        if not isinstance(rounds, dict) or stale or (newer and last.get("result") in ("win", "defeat")):
+            rounds = {"count": 0, "done": last_done}
+        elif last_done:
+            rounds["done"] = True
+        rounds["count"] = int(rounds.get("count") or 0) + 1
+        rounds["at"] = now
+        self._za_canari39_rounds = rounds
+        round_limit = int(getattr(self, "ZA_STORY_CANARI39_FIELD_EXIT_LIMIT", 3) or 3)
+        if field and rounds["count"] >= round_limit and rounds.get("done"):
+            self._za_canari39_rounds = None
+            self._za_canari39_no_sign_resets = 0   # 38回目
+            message = ("[BATTLE_FLOW] 3_STORY_CANARI_39: no choice for {:.0f}s on FIELD, {} time(s) in a row without a win, "
+                       "a defeat, the choice nor a battle, after the Canari battle was done -> take the choice as done and "
+                       "go on to 3_STORY_CANARI_40 (result unknown)").format(waited, rounds["count"])
+            print(message)
+            if callable(trace):
+                trace(message)
+            note = getattr(self, "ZA_battle_outcome_note", None)
+            if callable(note):
+                note(None, "unknown", "canari39_no_choice_field", key=key)
+            return "3_STORY_CANARI_40"
+        if field and rounds["count"] >= round_limit:
+            # 38回目（確認役 37回目の指摘・条件222。相談の結果）: 跡の無いまま3回目の FIELD の出口に来たら、ゲームを1回戻して戦闘前へ
+            # （37回目は戦闘前へ戻し続け、跡が付かなければ 36↔39 を回り続けた）。戻した後も跡の無いまま3回目なら、Canari 戦と4択は
+            # 済んだ（物語が先へ進み、相手がもういない）とみて CANARI_40 へ進む（不明と書く）
+            resets = int(getattr(self, "_za_canari39_no_sign_resets", 0) or 0)
+            reset_limit = int(getattr(self, "ZA_STORY_CANARI39_NO_SIGN_RESET_LIMIT", 1) or 1)
+            self._za_canari39_rounds = None
+            if resets >= reset_limit:
+                self._za_canari39_no_sign_resets = 0
+                message = ("[BATTLE_FLOW] 3_STORY_CANARI_39: no choice for {:.0f}s on FIELD, {} time(s) in a row without any "
+                           "sign that the Canari battle was done, again after {} game reset(s) -> take the battle and the "
+                           "choice as done and go on to 3_STORY_CANARI_40 (result unknown)").format(
+                               waited, rounds["count"], resets)
+                print(message)
+                if callable(trace):
+                    trace(message)
+                note = getattr(self, "ZA_battle_outcome_note", None)
+                if callable(note):
+                    note(None, "unknown", "canari39_no_sign_after_reset", key=key)
+                return "3_STORY_CANARI_40"
+            message = ("[BATTLE_FLOW] 3_STORY_CANARI_39: no choice for {:.0f}s on FIELD, {} time(s) in a row, but no sign that "
+                       "the Canari battle was done (no win nor the choice after the battle since the last game reset) "
+                       "-> game reset ({}/{})").format(waited, rounds["count"], resets + 1, reset_limit)
+            print(message)
+            if callable(trace):
+                trace(message)
+            # 39回目（確認役 38回目の指摘・条件231。Fable（推論「低」）の勧めを元にした）: ゲームを戻した後は、セーブの位置
+            # （ResetDebug の表で CANARI_29・30 をゲームを戻した時の戻り先＝CANARI_29。昼）から通し直す。38回目は CANARI_36（夜の
+            # ステージの前の戦闘前）へ戻し、セーブの位置と昼夜が合わなかった。31・34 は地図の移動・32 は会話の無いまま抜けるので、
+            # セーブが Canari 戦の前でも後でも通る。戻しの記録（600秒）は印を付け直して0から数える
+            reset_step = self._ZA_story_choice_stuck_reset(
+                "3_STORY_CANARI_37", "canari39_no_sign_reset", "3_STORY_CANARI_39:no_sign")
+            if reset_step:
+                return reset_step
+            # 戻し先の表に無い時（無いはず）は、38回目より前と同じく戦闘前へ戻す（ゲームは戻さない）
+            self._ZA_story_canari39_back_mark("3_STORY_CANARI_36", "canari39_no_sign")
+            return "3_STORY_CANARI_36"
+        message = ("[BATTLE_FLOW] 3_STORY_CANARI_39: no choice for {:.0f}s ({}) -> back to {} "
+                   "({} time(s) in this run, {} in a row without a result)").format(
+                       waited, "FIELD" if field else "no FIELD", exit_step, exits, rounds["count"])
+        print(message)
+        if callable(trace):
+            trace(message)
+        self._ZA_story_canari39_back_mark(exit_step, "canari39_no_choice")   # 36回目
+        return exit_step
+
+    def _ZA_story_canari39_back_mark(self, exit_step, why):
+        """36回目（確認役 35回目の指摘・問題1・3(c)・条件206・207。相談の結果）: CANARI_39 から 36・37・38 へ戻す前に呼ぶ。入り直す1戦を、
+        様子の無いまま戦闘前へ戻した1戦と同じ扱いにする（_ZA_story_battle_back_pending・_ZA_story_battle_result_unsure が真）。
+        35回目は何も印を付けず、入り直した1戦は状態を作り直した新しい1戦として、after が FIELD・4択で勝ちと書いていた。
+        - 戻した回数（_za_story_battle_no_evidence_returns）を1にする: 本当の戦闘らしい様子を見るまで、after は FIELD・4択で勝ちと書かず
+          不明と書き、1〜3択の見本に A を押さない。戦闘の Step は入口アイコン・ミッション達成を勝ちと書かない。
+        - 4択つきの戻しの記録（進む先 CANARI_39）を付ける: 戦闘前は4択に A を押さず CANARI_39 へ渡し、戦闘前にいた合計が600秒になっても
+          戦闘が始まらなければ不明と書いて CANARI_39 へ。戦闘が始まれば、戦闘の Step の4択の見張りになる。
+        どちらも CANARI_39 へ着いた時（_ZA_story_battle_return_step_seen）・章の表で CANARI_39 より後ろの Step へ着いた時と、本当の戦闘を
+        見た時（戻した回数）に消える。"""
+        key = "3_STORY_CANARI_37"
+        next_ret = "3_STORY_CANARI_39"
+        watch_start = getattr(self, "_ZA_story_battle_return_watch_start", None)
+        if callable(watch_start):
+            watch_start(key, next_ret, why)
+            watch = (getattr(self, "_za_story_battle_return_watch", None) or {}).get(key)
+            if isinstance(watch, dict):
+                watch["end_pictures"] = ("POKEMON_ZA_4_SELECT",)
+        for name in ("_za_story_battle_no_evidence_returns", "_za_story_battle_back_next", "_za_story_battle_back_from"):
+            records = getattr(self, name, None)
+            if not isinstance(records, dict):
+                records = {}
+                setattr(self, name, records)
+            if name == "_za_story_battle_no_evidence_returns":
+                records[key] = max(1, int(records.get(key) or 0))
+            else:
+                records[key] = next_ret
+        message = ("[BATTLE_FLOW] {}: going back from 3_STORY_CANARI_39 to {} ({}) -> no win until a real battle is seen, "
+                   "no A on the choice").format(key, exit_step, why)
+        print(message)
+        trace = getattr(self, "_za_trace", None)
+        if callable(trace):
+            trace(message)
+
+    def _ZA_story_choice_any_select_visible(self, looks=2):
+        """38回目（確認役 37回目の指摘・条件220・221。相談の結果）: 1〜4択の見本（POKEMON_ZA_1〜4_SELECT）のどれかが、0.3秒あけて
+        looks 回見るうちの1回でも当たるか（戻した after の黒い会話の B 10回の後に、A を押す前に見る）。"""
+        for look in range(max(1, int(looks))):
+            if look:
+                self.wait(0.3)
+            if any(self.image_check(picture) for picture in (
+                    "POKEMON_ZA_1_SELECT", "POKEMON_ZA_2_SELECT", "POKEMON_ZA_3_SELECT", "POKEMON_ZA_4_SELECT")):
+                return True
+        return False
+
+    def _ZA_story_choice_score(self, name):
+        """39回目（確認役 38回目の指摘・条件229。相談の結果）: 見本の一致度と当たった場所（左上）を、登録の型のうち一番高いもので
+        返す。測れなければ (None, None)。image_check は、当たった後の確かめで別の見本を見て最後の一致度（last_image_detection）を
+        書き換えるので、判定の関数（detect_image）を直接呼ぶ（枠・値は出さない）。"""
+        best_score, best_place = None, None
+        for settings in (getattr(self, "IMAGE_DETECTION_TARGETS", None) or {}).get(str(name), ()) or ():
+            detect_settings = dict(settings)
+            detect_settings.pop("health_ignored_warnings", None)
+            detect_settings["show_value"] = False
+            detect_settings["show_position"] = False
+            try:
+                result = detect_image(self, name=str(name), history=None, **detect_settings)
+            except Exception as error:
+                if type(error).__name__ == "StopThread":
+                    raise
+                continue
+            score = result.get("score") if isinstance(result, dict) else None
+            if score is None:
+                continue
+            if best_score is None or float(score) > best_score:
+                place = result.get("position")
+                best_score = float(score)
+                best_place = (int(place[0]), int(place[1])) if place is not None and len(place) >= 2 else None
+        return best_score, best_place
+
+    def _ZA_story_choice_level_at_place(self, level, place):
+        """39回目（条件229）: 段 level の見本（POKEMON_ZA_<level>_SELECT）が当たった場所が、本物の選択肢のその段の位置
+        （ZA_STORY_CHOICE_LEVEL_PLACES。左右 ZA_STORY_CHOICE_LEVEL_PLACE_X・上下 ZA_STORY_CHOICE_LEVEL_PLACE_Y まで）か。"""
+        expected = (getattr(self, "ZA_STORY_CHOICE_LEVEL_PLACES", None) or {}).get(int(level))
+        if expected is None or place is None:
+            return False
+        x_limit = int(getattr(self, "ZA_STORY_CHOICE_LEVEL_PLACE_X", 4))
+        up_limit, down_limit = getattr(self, "ZA_STORY_CHOICE_LEVEL_PLACE_Y", (3, 10))
+        dx = int(place[0]) - int(expected[0])
+        dy = int(place[1]) - int(expected[1])
+        return abs(dx) <= x_limit and -int(up_limit) <= dy <= int(down_limit)
+
+    def _ZA_story_choice_level_once(self, min_score=None):
+        """39回目（条件229）: 段（カーソルから下の項目数）を1回読む。4・3・2・1 の順に、一致度が min_score（既定は
+        ZA_STORY_CHOICE_LEVEL_MIN_SCORE＝0.92）以上で、本物の位置に当たった最初の段。無ければ None。"""
+        if min_score is None:
+            min_score = float(getattr(self, "ZA_STORY_CHOICE_LEVEL_MIN_SCORE", 0.92))
+        for level in (4, 3, 2, 1):
+            score, place = self._ZA_story_choice_score("POKEMON_ZA_{}_SELECT".format(level))
+            if (score is not None and score >= float(min_score)
+                    and self._ZA_story_choice_level_at_place(level, place)):
+                return level
+        return None
+
+    def _ZA_story_choice_level_read(self):
+        """39回目（条件228・229）: 0.3秒あけて2回読み、同じ段の時だけその段（38回目と同じ見方）。読めなければ None。"""
+        first = self._ZA_story_choice_level_once()
+        self.wait(0.3)
+        second = self._ZA_story_choice_level_once()
+        return first if first is not None and first == second else None
+
+    def _ZA_story_choice_weak_visible(self):
+        """39回目（確認役 38回目の指摘・条件220・230。相談の結果）: 1〜4択のどれかの見本が、本物の選択肢のその段の位置に
+        ZA_STORY_CHOICE_WEAK_MIN_SCORE（0.65）以上で当たるか（見本の外れるぼけた選択肢の疑い）。"""
+        return self._ZA_story_choice_level_once(
+            min_score=float(getattr(self, "ZA_STORY_CHOICE_WEAK_MIN_SCORE", 0.65))) is not None
+
+    def _ZA_story_choice_region_signature(self):
+        """39回目（条件230）: 選択肢の列（右）と会話の枠（下）の辺りを縮小した灰色の画（B の効きを比べる）。読めなければ None。"""
+        try:
+            frame = self._read_camera_frame()
+        except Exception as error:
+            if type(error).__name__ == "StopThread":
+                raise
+            return None
+        if frame is None:
+            return None
+        parts = []
+        try:
+            for x1, y1, x2, y2 in ((920, 300, 1180, 550), (300, 555, 1000, 700)):
+                region = frame[y1:y2, x1:x2]
+                if region is None or region.size == 0:
+                    return None
+                gray = cv2.cvtColor(region, cv2.COLOR_BGR2GRAY) if region.ndim == 3 else region
+                parts.append(cv2.resize(gray, (max(1, (x2 - x1) // 8), max(1, (y2 - y1) // 8)),
+                                        interpolation=cv2.INTER_AREA).astype("float32"))
+        except Exception:
+            return None
+        return parts
+
+    def _ZA_story_choice_region_same(self, before, after):
+        """39回目（条件230）: 2つの画（_ZA_story_choice_region_signature）が変わっていないか（どの部分も平均の差が
+        ZA_STORY_CHOICE_REGION_DIFF 以下）。どちらかが無ければ False（変わったとみる）。"""
+        if before is None or after is None:
+            return False
+        try:
+            if len(before) != len(after):
+                return False
+            limit = float(getattr(self, "ZA_STORY_CHOICE_REGION_DIFF", 6.0))
+            return all(float(abs(a - b).mean()) <= limit for a, b in zip(before, after))
+        except Exception:
+            return False
+
+    def _ZA_story_after_blind_b(self, key, pause_on_weak=True):
+        """39回目（確認役 38回目の指摘・条件230。Fable（推論「低」）の勧めを元にした）: 戻した after（select_b。目当ての戦闘の後に
+        だけ出る4択で終わる）で、B を送るか。Button.B か None（送らない）を返す。
+        - pause_on_weak: 選択肢の本物の位置に見本が弱く当たる（_ZA_story_choice_weak_visible）間は B を送らず読み直す（開く途中・
+          ぼけた4択を B で飛ばさない）。続けて ZA_STORY_CHOICE_WEAK_PAUSE_SECONDS（10秒）たったら、下の B の効きの確かめへ進む
+          （4択の画面の B は、何もしない・問い直す・最後の項目を選ぶのどれでも、目当て（4番目）以外の項目を選ばない）。
+        - B の効き: B を送る前に選択肢の列と会話の枠の画（_ZA_story_choice_region_signature）を覚え、次に呼ばれた時（B の後）に
+          比べる。変わらない回が ZA_STORY_AFTER_BLIND_B_UNCHANGED_LIMIT 回（20回）続いたら B を止め、画が変わるまで送らない
+          （見本の外れる4択で B が何もしない時に B を送り続けない。止まったままなら after の時間切れでゲームを1回戻す）。"""
+        records = getattr(self, "_za_story_after_blind_b", None)
+        if not isinstance(records, dict):
+            records = self._za_story_after_blind_b = {}
+        record = records.get(str(key))
+        if not isinstance(record, dict):
+            record = records[str(key)] = {}
+        now = time.monotonic()
+        trace = getattr(self, "_za_trace", None)
+        pause = float(getattr(self, "ZA_STORY_CHOICE_WEAK_PAUSE_SECONDS", 10.0) or 10.0)
+        if pause_on_weak and self._ZA_story_choice_weak_visible():
+            last_weak = record.get("weak_last")
+            if record.get("weak_since") is None or last_weak is None or now - float(last_weak) > 3.0:
+                record["weak_since"] = now
+                message = ("[BATTLE_AFTER] {}: a choice template matches weakly at the choice place -> no B, "
+                           "look again (up to {:.0f}s)").format(key, pause)
+                print(message)
+                if callable(trace):
+                    trace(message)
+            record["weak_last"] = now
+            if now - float(record["weak_since"]) < pause:
+                return None
+        elif pause_on_weak:
+            record.pop("weak_since", None)
+            record.pop("weak_last", None)
+        signature = self._ZA_story_choice_region_signature()
+        previous = record.get("signature")
+        same = self._ZA_story_choice_region_same(previous, signature)
+        if record.get("stopped"):
+            if same:
+                return None
+            record["stopped"] = False
+            record["unchanged"] = 0
+            message = "[BATTLE_AFTER] {}: the choice/comment area changed -> B again".format(key)
+            print(message)
+            if callable(trace):
+                trace(message)
+        elif previous is not None:
+            record["unchanged"] = int(record.get("unchanged") or 0) + 1 if same else 0
+        limit = int(getattr(self, "ZA_STORY_AFTER_BLIND_B_UNCHANGED_LIMIT", 20) or 20)
+        if int(record.get("unchanged") or 0) >= limit:
+            record["stopped"] = True
+            record["signature"] = signature
+            message = ("[BATTLE_AFTER] {}: {} B in a row did not change the choice/comment area -> stop B until it "
+                       "changes").format(key, int(record.get("unchanged") or 0))
+            print(message)
+            if callable(trace):
+                trace(message)
+            return None
+        record["signature"] = signature
+        return Button.B
+
+    def _ZA_story_choice_stuck_reset(self, battle_flow_key, why, site):
+        """39回目（確認役 38回目の指摘・条件230・231。Fable（推論「低」）の勧めを元にした）: 目当ての戦闘の後にだけ出る4択で
+        止まった時（CANARI_39 の跡の無い出口・戻した after の時間切れ）に、ゲームを戻して ZA_STORY_CHOICE_STUCK_RESET_STEPS の
+        Step（CANARI_29。ResetDebug の表でゲームを戻した時の戻り先と同じ・昼）から通し直す。戻した数は CANARI_39 の跡の無い出口と
+        同じ _za_canari39_no_sign_resets で数え、ZA_STORY_CANARI39_NO_SIGN_RESET_LIMIT 回（1回）まで。上限・表に無い時は None
+        （呼び出し側は今までどおり）。戻す前にこの1戦の状態・B の効きと十字の上の確かめの記録を消し、ゲームを戻した後に入り直す
+        1戦へ印を付ける（_ZA_story_canari39_back_mark。戻しの記録の600秒は0から数え直す。CANARI_29〜36 を通っても消えない）。"""
+        target = (getattr(self, "ZA_STORY_CHOICE_STUCK_RESET_STEPS", None) or {}).get(str(battle_flow_key))
+        trace = getattr(self, "_za_trace", None)
+        if not target:
+            return None
+        resets = int(getattr(self, "_za_canari39_no_sign_resets", 0) or 0)
+        limit = int(getattr(self, "ZA_STORY_CANARI39_NO_SIGN_RESET_LIMIT", 1) or 1)
+        if resets >= limit:
+            message = ("[BATTLE_FLOW] {}: {} -> the game was already reset {} time(s) for this choice; "
+                       "go on as before").format(battle_flow_key, why, resets)
+            print(message)
+            if callable(trace):
+                trace(message)
+            return None
+        self._za_canari39_no_sign_resets = resets + 1
+        self._za_canari39_rounds = None
+        self._za_canari39_wait = None
+        message = ("[BATTLE_FLOW] {}: {} -> game reset ({}/{}) and back to {} (the save point of the reset route, "
+                   "daytime)").format(battle_flow_key, why, resets + 1, limit, target)
+        print(message)
+        if callable(trace):
+            trace(message)
+        for name in ("_za_story_after_blind_b", "_za_story_choice_up_probes"):
+            records = getattr(self, name, None)
+            if isinstance(records, dict):
+                records.pop(str(battle_flow_key), None)
+        self._ZA_story_battle_flow_reset(battle_flow_key, "choice_stuck_reset")
+        self._za_reset_debug_next_game_reset_site = site
+        self.ZA_gamereset()
+        self._ZA_story_canari39_back_mark(target, why)
+        return target
+
+    def _ZA_story_choice_up_probe(self, battle_flow_key, where):
+        """37回目（確認役 36回目の指摘・条件213・215）: 1〜3択の見本が当たった画面が、カーソルの動いた記録の4択（CANARI_38 の後の
+        4択。カーソルが k 番目だと (5−k)_SELECT が当たる）かを、項目を選ばずに十字の上で確かめる（4択の画面で B が何をするかは
+        実機でしか分からないので、A・B は送らない）。38回目（条件224）で見本を2回続けて読む・FIELD の印を広げた。
+        39回目（確認役 38回目の指摘・条件228・229。Fable（推論「低」）の勧めとクリア回の実画面の測定を元に作り直した）:
+        - 段（カーソルから下の項目数）は、一致度 ZA_STORY_CHOICE_LEVEL_MIN_SCORE（0.92）以上で、本物の選択肢のその段の位置に当たった
+          見本だけで読む（_ZA_story_choice_level_read。0.3秒あけて2回同じ時だけ）。帯・会話の画面の誤一致（3_SELECT の 0.796 など）
+          では読めないので、上を送らない。
+        - 確かめを始めた時の段（元の段）を覚え、上を1回ずつ送ってそのたびに読む。段が1つ上がる＝上がった、段が1になる＝一番上から
+          回り込んだ（その前の段が項目の数）、変わらない＝届かなかったか1択（もう1回送る）。
+        - "found": 4段が読めた（カーソルは4択の1番目）。呼び出し側は記録の4択として扱う（CANARI_39 が下3回＋A で4番目を選ぶ）。
+        - "no": 回り込んだ後に上を送って元の段へ戻った（カーソルは元の位置。本物の1〜3択）、まだ動かす前に変わらないが2回続いた
+          （1択か、上の効かない画面）、動かす前に FIELD などの印が見えた、上を送る前に段が ZA_STORY_CHOICE_UP_PROBE_UNSURE_LIMIT 回
+          （5回）続けて読めない（誤一致とみる）。呼び出し側は今までどおりの入力（元の位置の項目への A・B）。
+          "no" の後 ZA_STORY_CHOICE_UP_PROBE_INTERVAL（5秒）は確かめ直さない。
+        - "unsure": 段が読めない（何も送らない）。上の後に読めない時は、もう2回読み直し、それでも読めなければ「上を送った・結果は
+          未確認」と覚え、次の回に読めた段で、届いていない・上がった・回り込んだを決めて続ける。
+        - "giveup": カーソルを元の位置へ戻せない・位置が分からない（動かした後に変わらないが2回続く・段が想定外に動く・2回目の
+          回り込み・上が ZA_STORY_CHOICE_UP_PROBE_SEND_LIMIT（6回）に届く・上を送った後に "unsure" が
+          ZA_STORY_CHOICE_UP_PROBE_UNSURE_LIMIT 回（5回）続く・動かした後に FIELD などの印が見えた・動かした後に確かめが
+          ZA_STORY_CHOICE_UP_PROBE_GAP_SECONDS（5秒）より長く
+          呼ばれなかった）。呼び出し側は A を押さない（戦闘の Step・戦闘前は何も送らず、今ある時間切れに任せる。戻した after は
+          B の効きを確かめながら B。4択の画面の B は目当て以外の項目を選ばない）。続けて呼ばれる間（5秒以内）と、あきらめてから
+          ZA_STORY_CHOICE_UP_PROBE_GIVEUP_HOLD（60秒）の間は "giveup" のまま（上を送り直さない・ずれた位置を元の位置と覚え直さない）。"""
+        def blocked():
+            return any(self.image_check(picture) for picture in (
+                "POKEMON_ZA_NO_BATTLE_FIELD_HARD_CHECK", "POKEMON_ZA_FIELD_W", "POKEMON_ZA_FIELD_BACK_W",
+                "POKEMON_ZA_FIELD", "POKEMON_ZA_FIELD_BACK",
+                "POKEMON_ZA_ESCAPE", "POKEMON_ZA_BATTLE_BALL_CHECK", "POKEMON_ZA_BATTLE_ACTIVE_LEVEL"))
+
+        def read_after_up():
+            # 上の後: 2回続けて同じ段の時だけ読む。読めなければ 0.3秒あけてもう2回読み直す
+            for attempt in range(3):
+                if attempt:
+                    self.wait(0.3)
+                level = self._ZA_story_choice_level_read()
+                if level is not None:
+                    return level
+            return None
+
+        key = str(battle_flow_key)
+        records = getattr(self, "_za_story_choice_up_probes", None)
+        if not isinstance(records, dict):
+            records = self._za_story_choice_up_probes = {}
+        record = records.get(key) if isinstance(records.get(key), dict) else None
+        now = time.monotonic()
+        trace = getattr(self, "_za_trace", None)
+        interval = float(getattr(self, "ZA_STORY_CHOICE_UP_PROBE_INTERVAL", 5.0) or 5.0)
+        gap = float(getattr(self, "ZA_STORY_CHOICE_UP_PROBE_GAP_SECONDS", 5.0) or 5.0)
+        hold = float(getattr(self, "ZA_STORY_CHOICE_UP_PROBE_GIVEUP_HOLD", 60.0) or 60.0)
+        send_limit = int(getattr(self, "ZA_STORY_CHOICE_UP_PROBE_SEND_LIMIT", 6) or 6)
+        unsure_limit = int(getattr(self, "ZA_STORY_CHOICE_UP_PROBE_UNSURE_LIMIT", 5) or 5)
+
+        def finish(result, detail, session=None):
+            stamp = time.monotonic()
+            if result == "found":
+                records.pop(key, None)
+            elif result == "no":
+                records[key] = {"state": "no", "at": stamp}
+            elif result == "giveup":
+                records[key] = {"state": "giveup", "since": stamp, "seen": stamp}
+            else:   # "unsure": 確かめの続き（元の段・上の結果を読めていない印）を残す
+                session["seen"] = stamp
+                records[key] = session
+            message = "[BATTLE_SELECT] {}: up probe at {} -> {} ({})".format(battle_flow_key, where, result, detail)
+            print(message)
+            if callable(trace):
+                trace(message)
+            return result
+
+        session = None
+        if record is not None:
+            state_name = record.get("state")
+            if state_name == "no":
+                if now - float(record.get("at") or 0.0) < interval:
+                    return "no"
+            elif state_name == "giveup":
+                if (now - float(record.get("seen") or 0.0) <= gap
+                        or now - float(record.get("since") or 0.0) < hold):
+                    record["seen"] = now
+                    return "giveup"
+            elif state_name == "active":
+                away = now - float(record.get("seen") or 0.0)
+                if away <= gap:
+                    session = record
+                elif record.get("moved") or record.get("pending"):
+                    # 選択肢の見本が5秒より長く見えなかった（確かめが呼ばれなかった）。カーソルを動かしたかもしれないので、
+                    # 元の段を覚え直さない
+                    return finish("giveup", "the choice was not seen for {:.0f}s after the cursor may have moved".format(away))
+        if session is None:
+            session = {"state": "active", "l0": None, "level": None, "pending": False, "moved": False,
+                       "wrapped": False, "ups": 0, "unchanged": 0, "unsure": 0, "seen": now}
+
+        def apply_step(before, after):
+            # 上を1回送った後の段から、カーソルの動きを決める。続けるなら None、終えるなら (結果, 理由)
+            if after == before:
+                session["unchanged"] = int(session.get("unchanged") or 0) + 1
+                return None
+            session["unchanged"] = 0
+            if after == before + 1:
+                session["moved"] = True
+                session["level"] = after
+                return None
+            if after == 1 and before >= 2:
+                if session.get("wrapped"):
+                    return "giveup", "went round twice (level {} -> 1)".format(before)
+                session["wrapped"] = True
+                session["moved"] = True
+                session["level"] = after
+                return None
+            return "giveup", "unexpected level {} after up from {}".format(after, before)
+
+        current = self._ZA_story_choice_level_read()
+        if current is None and session.get("pending"):
+            for _ in range(2):
+                self.wait(0.3)
+                current = self._ZA_story_choice_level_read()
+                if current is not None:
+                    break
+        if current is None:
+            session["unsure"] = int(session.get("unsure") or 0) + 1
+            if session["unsure"] >= unsure_limit:
+                if session.get("moved") or session.get("pending"):
+                    return finish("giveup", "the choice level could not be read {} times in a row after up".format(
+                        session["unsure"]))
+                # 上をまだ送っていない（カーソルは元の位置）。本物の選択肢は本物の位置に 0.939 以上で当たるので、読めない見本は
+                # 選択肢でない（誤一致）とみて、今までどおりの入力へ（38回目と同じ。何も送らないまま止まり続けない）
+                return finish("no", "the choice level could not be read {} times in a row, no up sent".format(session["unsure"]))
+            return finish("unsure", "the choice level could not be read ({}/{}{})".format(
+                session["unsure"], unsure_limit, ", the last up is not confirmed" if session.get("pending") else ""), session)
+        session["unsure"] = 0
+        if session.get("l0") is None:
+            session["l0"] = current
+            session["level"] = current
+        elif session.get("pending"):
+            session["pending"] = False
+            ended = apply_step(int(session["level"]), current)
+            if ended is not None:
+                return finish(ended[0], ended[1])
+        elif current != session.get("level"):
+            if session.get("moved"):
+                return finish("giveup", "level {} differs from the last level {}".format(current, session.get("level")))
+            session["l0"] = current
+            session["level"] = current
+        while True:
+            level = int(session["level"])
+            if level == 4:
+                return finish("found", "the 4 choice template at its place ({} up)".format(session["ups"]))
+            if session.get("wrapped") and level == int(session["l0"]):
+                return finish("no", "back at the first level {} after going round ({} up)".format(level, session["ups"]))
+            if int(session.get("unchanged") or 0) >= 2:
+                if not session.get("moved"):
+                    return finish("no", "up did not move the cursor twice ({} up)".format(session["ups"]))
+                return finish("giveup", "up stopped moving the cursor after it moved ({} up)".format(session["ups"]))
+            if int(session["ups"]) >= send_limit:
+                return finish("giveup", "{} up sent without getting back to the first level".format(session["ups"]))
+            if blocked():
+                if not session.get("moved"):
+                    return finish("no", "FIELD or a battle display is visible ({} up)".format(session["ups"]))
+                return finish("giveup", "FIELD or a battle display after the cursor moved")
+            self.etc_sendCommand("Lbutton_up")
+            session["ups"] = int(session["ups"]) + 1
+            session["pending"] = True
+            self.wait(0.3)
+            after = read_after_up()
+            if after is None:
+                session["unsure"] = 1
+                if session["unsure"] >= unsure_limit:
+                    return finish("giveup", "no level after up")
+                return finish("unsure", "no level after up from {} ({} up), the result is read next time".format(
+                    level, session["ups"]), session)
+            session["pending"] = False
+            ended = apply_step(level, after)
+            if ended is not None:
+                return finish(ended[0], ended[1])
+
     def _3_story_canari_40(self):
         if self.ZA_renda_button(rendabutton="B",endpicture="POKEMON_ZA_NO_BATTLE_FIELD_HARD_CHECK",sub_button="A",sub_picture="POKEMON_ZA_TEXT_BLACK_COMMENT",sub2_button="A",sub2_picture="POKEMON_ZA_2_SELECT",sub3_button="A",sub3_picture="POKEMON_ZA_3_SELECT",sub4_button="A",sub4_picture="POKEMON_ZA_HELP_MARKER",sleeptime=0.5,timeout_seconds=600.0): #FIELDから変更
             return "3_STORY_CANARI_41"
@@ -36805,6 +41885,9 @@ class ZA_story_Base(ImageProcPythonCommand):
                 "reason": "post_result_screen_unresolved",
                 "elapsed": now - float(state["started_at"]),
             }
+            # 2026-12-14 F153（見張りなしの通し）: 時計を残したまま例外にすると、やり直すたびにすぐ同じ例外になり、
+            # 約20秒で例外の上限（9回）に届いて Command が止まっていた。時計を消して、やり直しでもう一度待つ
+            flows.pop(flow_key, None)
             raise RuntimeError("Result recovery did not confirm FIELD: {}".format(
                 result_state))
         if screen == "battle":
@@ -38998,6 +44081,84 @@ class ZA_story_Base(ImageProcPythonCommand):
                 return "5_STORY_KARASUBA_69"
         return "5_STORY_KARASUBA_68"
 
+    def _5_story_karasuba_odairu_down_recovery(self, current_state):
+        """12/18 F155: 58〜62・69〜95 で、手持ちの1番目（オーダイル）の倒れた印（POKEMON_ZA_DEAD1）が手持ちの欄
+        （POKEMON_ZA_FIELD_W）と一緒に ZA_STORY_KARASUBA_ODAIRU_DOWN_SECONDS 秒続いたら、ゲームをリセットして
+        区間の始めの Step を返す（マップ移動のオートセーブより前に、倒れる前のセーブへ戻す）。戻さない時は None。
+
+        - 2〜6番目だけが倒れた時は戻さない（1番目の印だけを見る）。
+        - 負けの戻し（69〜95 の LOSE・黒い会話、58〜62 の黒い会話）の途中は、今までの戻しに任せる。
+        - リセットの後も1番目が倒れたまま（倒れた後にセーブされていた）なら、リセットを繰り返さない
+          （元気な1番目を見るか、区間を出るまで。その間は今までの処理のまま進む）。
+        """
+        name = str(current_state or "")
+        prefix = "5_STORY_KARASUBA_"
+        suffix = name[len(prefix):] if name.startswith(prefix) else ""
+        target = None
+        if suffix.isdigit():
+            number = int(suffix)
+            for low, high, start in self.ZA_STORY_KARASUBA_ODAIRU_DOWN_RANGES:
+                if low <= number <= high:
+                    target = start
+                    break
+        if target is None:
+            self._5_story_karasuba_odairu_down = None
+            return None
+        memo = getattr(self, "_5_story_karasuba_odairu_down", None)
+        if not isinstance(memo, dict) or memo.get("target") != target:
+            memo = self._5_story_karasuba_odairu_down = {"target": target}
+        if (getattr(self, "_5_story_karasuba_69_95_defeat_seen", False)
+                or getattr(self, "_5_story_karasuba_69_95_black_started_at", None) is not None
+                or getattr(self, "_5_story_karasuba_58_62_black_started_at", None) is not None):
+            return None
+        if not self.image_check("POKEMON_ZA_DEAD1"):
+            if ((memo.get("after_reset") or memo.get("saved_down"))
+                    and self.image_check("POKEMON_ZA_FIELD_W")):
+                print("[KARASUBA_ODAIRU_DOWN] {}: 1番目は元気（リセットの後の確かめを終える）".format(name))
+                memo.pop("after_reset", None)
+                memo.pop("saved_down", None)
+            return None
+        if memo.get("saved_down") or not self.image_check("POKEMON_ZA_FIELD_W"):
+            return None
+
+        def other_flow_visible():
+            # 負けの表示・黒い会話が見えている間は、今までの戻し（LOSE→黒い会話でリセット・区間の終わりの会話）に任せる
+            return (self.image_check("POKEMON_ZA_LOSE")
+                    or self.image_check("POKEMON_ZA_TEXT_BLACK_COMMENT"))
+
+        if other_flow_visible():
+            return None
+        seconds = max(0.0, float(getattr(self, "ZA_STORY_KARASUBA_ODAIRU_DOWN_SECONDS", 2.0)))
+        deadline = time.monotonic() + seconds
+        while time.monotonic() < deadline:
+            self.checkIfAlive()
+            self.wait(0.1)
+            if not (self.image_check("POKEMON_ZA_FIELD_W") and self.image_check("POKEMON_ZA_DEAD1")):
+                print("[KARASUBA_ODAIRU_DOWN] {}: 1番目の倒れた印が続かない（戻さない）".format(name))
+                return None
+            if other_flow_visible():
+                print("[KARASUBA_ODAIRU_DOWN] {}: 負けの表示・黒い会話が出た（今までの戻しに任せる）".format(name))
+                return None
+        if memo.get("after_reset"):
+            memo["saved_down"] = True
+            message = ("[KARASUBA_ODAIRU_DOWN] {}: リセットの後も1番目（オーダイル）が倒れたまま"
+                       "（倒れた後にセーブされていた）→ リセットを繰り返さない".format(name))
+            print(message)
+            self._za_trace(message)
+            return None
+        memo["after_reset"] = True
+        memo["resets"] = int(memo.get("resets") or 0) + 1
+        message = ("[KARASUBA_ODAIRU_DOWN] {}: 1番目（オーダイル）が倒れた（{}回目）→ マップ移動の前にリセットして {} から"
+                   .format(name, memo["resets"], target))
+        print(message)
+        self._za_trace(message)
+        self._5_story_karasuba_69_95_attack_step = None
+        self._5_story_karasuba_58_62_black_started_at = None
+        self._5_story_karasuba_58_62_black_last_seen_at = None
+        self._za_reset_debug_next_game_reset_site = "{}:odairu_down".format(name)
+        self.ZA_gamereset()
+        return target
+
     def _5_story_karasuba_69_95_black_comment_recovery(
             self, current_state):
         """敗北画像を確認した黒Commentだけ69へリセットする。"""
@@ -40627,13 +45788,21 @@ class ZA_story_Base(ImageProcPythonCommand):
             return "6_STORY_YUKARI_52"
 
         if recovery_waiting:
-            # B→Aを40ラウンド送信後は入力を重ねず、FIELDへの復帰だけを待つ。
+            # B→Aを40ラウンド送信後は、FIELDへの復帰を待つ。
             if self.image_check("POKEMON_ZA_NO_BATTLE_FIELD_HARD_CHECK"):
                 print(
                     "[YUKARI_52_RECOVERY] delayed FIELD detected "
                     "-> RECOVERY")
                 self._6_story_yukari_52_recovery_waiting_field = False
                 return "6_STORY_YUKARI_52_RECOVERY"
+            # 12/17 F153: 負けた後はポケモンセンターへ運ばれ、40ラウンドの後に回復の会話（白の枠）が出た。
+            # FIELD を待つだけで会話を送らず、会話のまま止まった（副画面 19:00）。会話の枠が見えている時だけ B で送る。
+            if (black_comment
+                    or self.image_check("POKEMON_ZA_TEXT_WHITE_COMMENT")
+                    or self.image_check("POKEMON_ZA_TEXT_GREEN_COMMENT")):
+                print("[YUKARI_52_RECOVERY] comment while waiting FIELD -> B")
+                self.pressRep(
+                    Button.B, repeat=1, duration=0.15, wait=0.5, interval=0.1)
             return "6_STORY_YUKARI_52"
 
         if (self.image_check("POKEMON_ZA_TEXT_WHITE_COMMENT")
@@ -41577,6 +46746,55 @@ class ZA_story_Base(ImageProcPythonCommand):
         return "7_STORY_GURI_42"
 
     
+    # 12/18 F025: GURI_43 の最後の歩き（はしごへ 100°3秒）の間に、「A のぼる」が出たかを見る間隔（秒）
+    ZA_GURI43_LADDER_POLL = 0.1
+
+    def _7_story_guri_43_walk_to_ladder(self, angle=100, seconds=3.0):
+        """はしごの方へ歩き、途中で「A のぼる」が新しく出たらそこで止まる（最長 seconds 秒＝元の歩きの秒数）。出たら True。
+
+        2026-12-18 F025（副画面 00:34〜00:49 に GURI_43 → GURI_38 の戻しを5回続けた件）: 最後の 100°3秒の途中で
+        「A のぼる」が出たのに止まらず、はしごの左の壁ぎわまで歩いて、A の確認で見つからなかった。00:51:58 の回を 0.4 秒おきに
+        撮ると、歩き出し（00:52:27.4）から約 1.8 秒ではしごの根元に着いて A が出て（29.16・29.51 で一致 0.97・0.98）、
+        残りの約 1 秒で左へ抜けて 30.36 には消えていた。歩き出す前（27.2）は A は出ていない。
+        クリア回（10/16 10:02:31）は同じ入力で、歩きの終わりにはしごの横に着いていた。出発の位置が少しずれると通り過ぎる。
+        → 道筋は今までと同じ 100°のまま、A が出たらすぐ止まる（寄せ・新しい移動は足さない。F027 で寄せた回に落ちたため）。
+        A の判定は、記録を増やさない A 表示の確認（ZA_story_movement_a_check。F104 のユカリ戦の歩きと同じ）。
+        歩き出す前から見えている A では止まらない（一度消えてから新しく出た時だけ止まる。見えたままなら今までどおり歩き切る）。
+        秒数を使い切っても出なかった時は、元と同じ所まで歩いたことになり、呼び出し側は今までどおり A を確かめる。
+        """
+        pictures = ("POKEMON_ZA_HASHIGO_ICON",)
+        visible = bool(self.ZA_story_movement_a_check(pictures))
+        visible_at_start = visible
+        direction = Direction(Stick.LEFT, angle)
+        started = time.monotonic()
+        deadline = started + max(0.0, float(seconds))
+        found = False
+        self.hold(direction, wait=0.0)
+        try:
+            while True:
+                self.checkIfAlive()
+                remaining = deadline - time.monotonic()
+                if remaining <= 0.0:
+                    break
+                self.wait(min(float(self.ZA_GURI43_LADDER_POLL), remaining))
+                now_visible = bool(self.ZA_story_movement_a_check(pictures))
+                if now_visible and not visible:
+                    found = True
+                    break
+                visible = now_visible
+        finally:
+            self.holdEnd(direction)
+        # 歩きの移動を挟んだら走りを保つ扱いにしない（ZA_move の歩きと同じ）
+        self._za_dash_run_end_at = None
+        walked = time.monotonic() - started
+        message = "[GURI_43_LADDER] A {} start_visible={} walked={:.2f}/{}".format(
+            "appeared" if found else "missing", visible_at_start, walked, seconds)
+        print(message)
+        trace = getattr(self, "_za_trace", None)
+        if callable(trace):
+            trace(message)
+        return found
+
     def _7_story_guri_43(self):
         # A未検知中は到着位置を保持し、方向移動を再実行しない。
         if self.ZA_story_movement_a_pending('_7_story_guri_43'):
@@ -41608,7 +46826,10 @@ class ZA_story_Base(ImageProcPythonCommand):
             self.ZA_move(90, 0.5, wait=1.0)
             self.pressRep(Button.L, repeat=1, duration=0.15, wait=0.5, interval=0.1)
             self.wait(2.0)
-            self.ZA_move(100, 3.0, wait=1.0)
+            # 12/18 F025: この 100°3秒の途中で「A のぼる」が出たら、そこで止まる（通り過ぎて左の壁ぎわへ抜けない）。
+            # 出なければ今までどおり 3 秒歩き切る。道筋は同じで、寄せ・新しい移動は足さない（_7_story_guri_43_walk_to_ladder）。
+            self._7_story_guri_43_walk_to_ladder(100, 3.0)
+            self.wait(1.0)
             # 11/26 F025 で、A が無い時に右前へ0.25秒ずつ寄せる処理を入れたが、寄せた回（04:17）に落ちて襲われ、
             # やられた（ユーザー指摘「移動で落ちているのでそこは動画を参考にすること」F027）。クリア回の動画（EJZq-kuiQxY
             # 320〜330秒）は寄せずに、この 100°3秒ではしごの横に着いて登っている。寄せは外し、v0.1.0 と同じ移動に戻す。
@@ -42359,6 +47580,11 @@ class ZA_story_Base(ImageProcPythonCommand):
 
     def _7_story_guri_113(self):
         if self.image_check("POKEMON_ZA_FILED_HARD_CHECK_0"):
+            # 12/18 F153: エレベーターのキーを取りに戻った回は、114 で待つ時計を部屋に着いてから数える（移動は変えない。
+            # ラボの中は ZA_DASH_STORY_INFEASIBLE_ROUTES で歩き）
+            no_key = getattr(self, "_za_guri_elevator_no_key", None)
+            if isinstance(no_key, dict):
+                no_key["since"] = None
             self.ZA_move(100, 4.0, wait=0.0, route="7_STORY_GURI_113", chain=True)
             self.ZA_move(160, 4.0, wait=0.0, route="7_STORY_GURI_113", chain=True,
                          dash_seconds=self.ZA_GURI_113_DASH_LEG2_SECONDS)
@@ -42367,16 +47593,110 @@ class ZA_story_Base(ImageProcPythonCommand):
                          dash_seconds=self.ZA_GURI_113_DASH_LEG4_SECONDS)
             self.ZA_move(270, 0.5, wait=0.0, route="7_STORY_GURI_113", chain=True)
             self.ZA_move(160, 4.0, wait=0.0, route="7_STORY_GURI_113")
-            return "7_STORY_GURI_114" 
-        return "7_STORY_GURI_113" 
-       
-    def _7_story_guri_114(self):#ギルガルド 
-        return self.ZA_story_Template_battle_before_renda_route(
+            # 12/18 F153: 部屋に入った時のギルガルドの会話を覚える（114 の戦闘を stray と取り違えない）
+            self._ZA_story_guri_114_comment_note("7_STORY_GURI_113")
+            return "7_STORY_GURI_114"
+        return "7_STORY_GURI_113"
+
+    def _7_story_guri_114(self):#ギルガルド
+        # 12/18 F153: 黒い会話（ギルガルドが立ちふさがっている）が見えた時刻を覚える（戦闘前の連打より先に見る）
+        self._ZA_story_guri_114_comment_note("7_STORY_GURI_114")
+        # 12/18 F153: エレベーターのキーを取りに戻った回で、ギルガルドの会話も戦闘も始まらなければ 117 へ（倒し済み）
+        no_key_next = self._ZA_story_guri_114_no_key_wait()
+        if no_key_next:
+            return no_key_next
+        result = self.ZA_story_Template_battle_before_renda_route(
             noprg_ret="7_STORY_GURI_114",
             prg_ret="7_STORY_GURI_115",
             green_check=1,
             rebattle=0,
             guri_select_defeat_state="7_STORY_GURI_114")
+        if result == "7_STORY_GURI_115":
+            # 12/18 F153: 部屋でギルガルドの会話を見た後に始まった戦闘は、stray とみられていてもギルガルド戦にする
+            self._ZA_story_guri_114_stray_check()
+        return result
+
+    def _ZA_story_guri_114_comment_note(self, current_state):
+        """12/18 F153: GURI_113 の移動の後・GURI_114 の始めに黒い会話が見えたら時刻を覚える（ギルガルドの部屋に入るとすぐ出る
+        「ギルガルドが立ちふさがっている」。12/18 副画面 02:24:25〜31）。114 の戦闘前の連打より先に見る（連打より前に会話が
+        閉じられても、覚えた時刻で戦闘をギルガルド戦とみる）。"""
+        if self.image_check("POKEMON_ZA_TEXT_BLACK_COMMENT"):
+            first = getattr(self, "_za_guri_114_comment_seen_at", None) is None
+            self._za_guri_114_comment_seen_at = time.monotonic()
+            if first:
+                message = "[GURI_114_COMMENT] {}: black comment in the Aegislash room".format(current_state)
+                print(message)
+                trace = getattr(self, "_za_trace", None)
+                if callable(trace):
+                    trace(message)
+
+    def _ZA_story_guri_114_stray_check(self):
+        """12/18 F153: 114 の戦闘前が戦闘の始まりを stray（会話の前に始まった別の相手との戦闘）と決めた時、その前の
+        ZA_GURI_114_COMMENT_RECENT_SECONDS 秒の内に部屋でギルガルドの会話を見ていれば、ギルガルド戦に直す（勝った後に 114 へ
+        戻ってもう倒した相手を探し続けない）。覚えた時刻は、戦闘が始まったら1戦ごとに消す。"""
+        seen_at = getattr(self, "_za_guri_114_comment_seen_at", None)
+        self._za_guri_114_comment_seen_at = None
+        flows = getattr(self, "_za_story_battle_flows", None) or {}
+        state = flows.get("7_STORY_GURI_115")
+        if not isinstance(state, dict) or not state.get("stray_return") or seen_at is None:
+            return False
+        ago = time.monotonic() - float(seen_at)
+        if ago > float(getattr(self, "ZA_GURI_114_COMMENT_RECENT_SECONDS", 60.0)):
+            return False
+        state.pop("stray_return", None)
+        state["entry_lv_only"] = False
+        message = ("[BATTLE_STRAY] 7_STORY_GURI_115: black comment in the Aegislash room {:.0f}s before this battle "
+                   "-> the Aegislash battle, not a stray battle").format(ago)
+        print(message)
+        trace = getattr(self, "_za_trace", None)
+        if callable(trace):
+            trace(message)
+        return True
+
+    def _ZA_story_guri_114_no_key_wait(self):
+        """12/18 F153: エレベーターのキーを取りに戻った回（_za_guri_elevator_no_key）だけ使う。114 で、ギルガルドの会話も戦闘も
+        始まらないまま、戦闘の無いフィールドが ZA_GURI_114_NO_KEY_WAIT_SECONDS 秒続いたら、ギルガルドは倒し済みとみて 117
+        （奥のガラスケースでキーを取る）へ進む。会話・戦闘が始まったら今までどおり戦う（勝てば 116→117）。"""
+        memo = getattr(self, "_za_guri_elevator_no_key", None)
+        if not isinstance(memo, dict):
+            return None
+        # 114 に入り直したら、前に決めた 117 の向きは使わない（ギルガルドに勝った後の 117 は今までどおり 90）
+        memo.pop("glide_dir", None)
+        seen_at = getattr(self, "_za_guri_114_comment_seen_at", None)
+        recent_comment = (seen_at is not None and time.monotonic() - float(seen_at)
+                          <= float(getattr(self, "ZA_GURI_114_COMMENT_RECENT_SECONDS", 60.0)))
+        # 戦闘の流れの印（active_seen・会話を送った印）は、戦闘が始まらないと消えないので使わない（残ったままだと数えられない）。
+        # 戦闘の表示（Lv）と、会話を見てからの秒で見る
+        if (recent_comment or self.image_check("POKEMON_ZA_BATTLE_ACTIVE_LEVEL")
+                or not self.image_check("POKEMON_ZA_FILED_HARD_CHECK_0")):
+            # ギルガルドの会話・戦闘の途中、またはフィールドでない間は数えない（始めから数え直す）
+            memo["since"] = None
+            return None
+        now = time.monotonic()
+        if memo.get("since") is None:
+            memo["since"] = now
+            return None
+        waited = now - float(memo["since"])
+        if waited < float(getattr(self, "ZA_GURI_114_NO_KEY_WAIT_SECONDS", 30.0)):
+            return None
+        memo["since"] = None
+        # 117 の前進を、113 を全部歩いた後の位置・カメラに合わせた向きにする（ZA_GURI_NO_KEY_GLIDE_DIR。117 で1回使って消す）。
+        # 取れずにまた戻った回（2回目から）は ZA_GURI_NO_KEY_GLIDE_RETRY_DIRS を順に使い、同じ所を回り続けないようにする
+        attempt = max(1, int(memo.get("count") or 1))
+        retry_dirs = tuple(getattr(self, "ZA_GURI_NO_KEY_GLIDE_RETRY_DIRS", ()) or ())
+        if attempt <= 1 or not retry_dirs:
+            memo["glide_dir"] = getattr(self, "ZA_GURI_NO_KEY_GLIDE_DIR", 90)
+        else:
+            memo["glide_dir"] = retry_dirs[(attempt - 2) % len(retry_dirs)]
+        message = ("[GURI_ELEVATOR] 7_STORY_GURI_114: no Aegislash comment or battle for {:.0f}s after going back for "
+                   "the elevator key (already defeated) -> 7_STORY_GURI_117 (get the key, stick {}, attempt {})").format(
+                       waited, memo["glide_dir"], attempt)
+        print(message)
+        trace = getattr(self, "_za_trace", None)
+        if callable(trace):
+            trace(message)
+        self._ZA_story_battle_flow_reset("7_STORY_GURI_115", "elevator_no_key_no_aegislash")
+        return "7_STORY_GURI_117"
        
     def _7_story_guri_115(self):
         return self.ZA_story_Template_battle_function_renda_route(
@@ -42395,7 +47715,18 @@ class ZA_story_Base(ImageProcPythonCommand):
        
     def _7_story_guri_117(self):
         if self.image_check("POKEMON_ZA_FILED_HARD_CHECK_0"):
-            self.ZA_ROTOM_GLIDE(dir=90,a_count=50)
+            # 12/18 F153: キーを取りに戻った回で、114 がギルガルドなしと決めた時だけ向きを変える（ZA_GURI_NO_KEY_GLIDE_DIR）。
+            # 勝った後（116 から）は今までどおり 90
+            glide_dir = 90
+            memo = getattr(self, "_za_guri_elevator_no_key", None)
+            if isinstance(memo, dict) and memo.get("glide_dir") is not None:
+                glide_dir = memo.pop("glide_dir")
+                message = "[GURI_ELEVATOR] 7_STORY_GURI_117: glide with stick {} to get the elevator key".format(glide_dir)
+                print(message)
+                trace = getattr(self, "_za_trace", None)
+                if callable(trace):
+                    trace(message)
+            self.ZA_ROTOM_GLIDE(dir=glide_dir,a_count=50)
             return "7_STORY_GURI_118"
         return "7_STORY_GURI_117"
     
@@ -42423,9 +47754,50 @@ class ZA_story_Base(ImageProcPythonCommand):
         #エレベーター
         #リカバリーありでリカバリー時スルーする必要があるためコメントガード不可
         #コメントガードする場合は、ここまで処理完了をフラグで管理する必要があるが非対応
+        # 12/18 F153: 3択（POKEMON_ZA_3_SELECT）を選んだ時だけ 121 へ。会話だけで FIELD に戻った（エレベータのキーが無い）時は
+        # キーを取りに戻る（ZA_GURI_ELEVATOR_NO_KEY_TARGET）
+        self._za_comment_out_selected = None
         if self.ZA_story_Template_Comment_Out(selected_pic="POKEMON_ZA_3_SELECT",selected_target=1,sleeptime=1.0):
-            return "7_STORY_GURI_121"
-        return "7_STORY_GURI_120" 
+            selected = getattr(self, "_za_comment_out_selected", None)
+            self._za_comment_out_selected = None
+            if selected == "POKEMON_ZA_3_SELECT":
+                memo = getattr(self, "_za_guri_elevator_no_key", None)
+                if isinstance(memo, dict):
+                    message = ("[GURI_ELEVATOR] 7_STORY_GURI_120: elevator choice selected after going back for the key "
+                               "({} time(s)) -> 7_STORY_GURI_121").format(memo.get("count"))
+                    print(message)
+                    trace = getattr(self, "_za_trace", None)
+                    if callable(trace):
+                        trace(message)
+                self._za_guri_elevator_no_key = None
+                return "7_STORY_GURI_121"
+            return self._ZA_story_guri_elevator_no_key("7_STORY_GURI_120")
+        return "7_STORY_GURI_120"
+
+    def _ZA_story_guri_elevator_no_key(self, current_state):
+        """12/18 F153: エレベーターの3択が出ないまま会話が終わった（エレベータのキーが無い）。キーを取りに戻る。
+        - 114 の戦闘の流れ（stray の戻し・戻した後の600秒の見張り）を消し、114 を新しく始める。
+        - 戻った後の 113 は歩き、114 はギルガルドの会話も戦闘も始まらなければ 117 へ（_ZA_story_guri_114_no_key_wait）。
+        - 3択を選べたら（120）覚えを消す。回数は記録に残す（上限で止めない）。"""
+        memo = getattr(self, "_za_guri_elevator_no_key", None)
+        if not isinstance(memo, dict):
+            memo = {"count": 0}
+        memo["count"] = int(memo.get("count") or 0) + 1
+        memo["since"] = None
+        self._za_guri_elevator_no_key = memo
+        self._za_guri_114_comment_seen_at = None
+        self._ZA_story_battle_flow_reset("7_STORY_GURI_115", "elevator_no_key")
+        watches = getattr(self, "_za_story_battle_return_watch", None)
+        if isinstance(watches, dict):
+            watches.pop("7_STORY_GURI_115", None)
+        target = getattr(self, "ZA_GURI_ELEVATOR_NO_KEY_TARGET", "7_STORY_GURI_108")
+        message = ("[GURI_ELEVATOR] {}: the elevator choice (POKEMON_ZA_3_SELECT) did not appear (no elevator key) "
+                   "-> back to {} to get the key ({} time(s))").format(current_state, target, memo["count"])
+        print(message)
+        trace = getattr(self, "_za_trace", None)
+        if callable(trace):
+            trace(message)
+        return target
        
     def _7_story_guri_121(self):
         if self.image_check("POKEMON_ZA_FILED_HARD_CHECK_0"):
@@ -42629,6 +48001,8 @@ class ZA_story_Base(ImageProcPythonCommand):
             self.ZA_move(90, 2.0, wait=1.0, route="7_STORY_GURI_138")
             def _after_checked_a_1():
                 self.pressRep(Button.A, repeat=1, duration=0.15, wait=0.5, interval=0.1)
+                # 29回目（案 Y）: 扉の印を確かめて押した A（カフェの中の目当ての1戦が始まる）。戦闘前（GURI_139）が会話を見落とした時に使う
+                self._ZA_story_battle_target_a_mark("7_STORY_GURI_139")
                 return "7_STORY_GURI_139"
             # ZIP動画ではAの画角未確認／範囲外。最後の移動方向へ視点を合わせる。
             self.pressRep(Button.L, repeat=1, duration=0.15, wait=0.5, interval=0.1)
@@ -46295,9 +51669,14 @@ class ZA_story_Base(ImageProcPythonCommand):
             self._za_furadari_map_view_active = True
         self.ZA_ZL_ACTION("")
 
+        # 12/18 F158: 野生のポケモンに見つかった時の目の印（桃色の帯）は _HIGH_POKE の見本にだけ当たる（GURI_97 の画面で 0.90。
+        # _HIGH は 0.45、EYE は 0.69 で閾値 0.8 に届かない）。見ないと、見つかったままでも「一度も目の印が見えない」として10回で
+        # 諦めて地図へ戻り、警告→戻しを繰り返した（12/18 20:51〜21:03 に59回、主人公が倒れるまで。21:08 にも再発）。
+        # ほかの戻し（COMMON_BATTLE_RETURN の threat_visible）と同じく、3つの見本を見る
         eye_visible = (
             self.image_check("POKEMON_ZA_EYE_CHECK_HIGH")
-            or self.image_check("POKEMON_ZA_EYE_CHECK"))
+            or self.image_check("POKEMON_ZA_EYE_CHECK")
+            or self.image_check("POKEMON_ZA_EYE_CHECK_HIGH_POKE"))
         eye_seen = bool(getattr(
             self, "_za_furadari_map_eye_seen", False))
         if eye_visible:
@@ -51696,7 +57075,9 @@ class ZA_story_Base(ImageProcPythonCommand):
                                  'show_position': True,
                                  'show_value': False,
                                  'template_path': 'Template/ZA_Story_PIC/Common/itemwindow.png',
-                                 'threshold': 0.88,
+                                 # 12/17 F153: 背景が明るいと 0.875 で 0.88 に届かず KARASUBA_49 で止まった。録画の Step の画面 7530 枚で
+                                 # バッグは 0.927〜0.933、バッグ以外の最大は 0.573
+                                 'threshold': 0.80,
                                  'use_gray': True}],
      'POKEMON_ZA_KOHUKI_ICON_GET4': [{'crop': [200, 640, 250, 680],
                                       'mask_path': 'Template/ZA_Story_PIC/_1_z_lank/kohukiicon_mask.png',
@@ -55123,7 +60504,9 @@ class ZA_story_Base(ImageProcPythonCommand):
                                  'show_position': True,
                                  'show_value': False,
                                  'template_path': 'Template/ZA_Story_PIC/Common/itemwindow.png',
-                                 'threshold': 0.88,
+                                 # 12/17 F153: 背景が明るいと 0.875 で 0.88 に届かず KARASUBA_49 で止まった。録画の Step の画面 7530 枚で
+                                 # バッグは 0.927〜0.933、バッグ以外の最大は 0.573
+                                 'threshold': 0.80,
                                  'use_gray': True}],
      'POKEMON_ZA_KOHUKI_ICON_GET4': [{'crop': [200, 640, 250, 680],
                                       'mask_path': 'Template/ZA_Story_PIC/_1_z_lank/kohukiicon_mask.png',
@@ -58514,7 +63897,38 @@ class ZA_story_Base(ImageProcPythonCommand):
     def Testimagecheck(self,num):
         if num == 1:
             print("test")
-            
+
+
+# ZA_story_Base より後に置く: DevStudio の SourceFunctionTools などは、ファイルの最初のクラスを Command として
+# メソッドを読む（2026-12-10 F148: 先頭に置いたら ZA_story_Base のメソッドが見えなくなった）
+class _GiftLoopCompanionHost(object):
+    """副画面の開始の画面で、おくりものループの設定の欄に渡す host（2026-12-10 F148）。
+
+    ユーザー「副画面で贈り物ループできないのはなぜ？」「今出している画面でもとりあえず贈り物ループできるようにして」「最優先」。
+    欄（GiftLoopSettings.GiftLoopPanel）は主画面の CommandQuickRun を host にして、host.status（欄の下の文）と
+    host.app.camera（「アイコンを追加」で読む映像）を使う。副画面の開始の画面（CompanionPane.CompanionStartDialog）には
+    どちらも無く、ボタンを押すと止まるので、その代わりを用意する。主画面のタブでは使わない（host をそのまま渡す）。
+    """
+
+    def __init__(self, master):
+        import tkinter as tk
+        self.status = tk.StringVar(master, "")
+        self.app = self   # 欄は host.app.camera を読む
+
+    @property
+    def camera(self):
+        """副画面のカメラ（副画面が開いていなければ None）。消すユーザーの一覧は副画面の Switch の画面から取る。
+
+        副画面（CompanionPane）は自分のログの受け口を PaneLogRouting に登録している（その持ち主が副画面）。
+        """
+        try:
+            import PaneLogRouting
+            sink = PaneLogRouting._sinks.get(PaneLogRouting.COMPANION_PANE)
+        except Exception:
+            return None
+        return getattr(getattr(sink, "__self__", None), "camera", None)
+
+
 ######################################################
 # こっからがコマンド
 ######################################################
@@ -58542,7 +63956,7 @@ class ZA_story(ZA_story_Base, metaclass=_StableZACommandNameMeta):
     version_patch = 0
     
     ZA_infimode=0
-    NAME = 'ZA_story_v0.4.0'
+    NAME = 'ZA_story_v0.5.0'
     #if ZA_infimode==1:
         #ZA_infi_custom_name = "_ZA_infi_custom_name"
     #    NAME = f'ZA_story_v1.0.0_ZA_infi_custom_name'
