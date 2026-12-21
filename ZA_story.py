@@ -22614,6 +22614,7 @@ class ZA_story_Base(ImageProcPythonCommand):
             # 対人戦の共通: 文字（LOSE の画像）ではなく、黒い暗転＋紺の会話枠で負けを確かめる（多言語でも同じ）
             defeat_picture = "DEFEAT_SCREEN"
             flow_state["defeat_seen"] = True
+            flow_state.pop("defeat_first_box", None)   # 12/21 F161: 暗転を見た負けは候補ではない（取り消さない）
             note = getattr(self, "ZA_battle_outcome_note", None)
             if callable(note):
                 note("trainer", "defeat", "black_screen_battle_debug", key=key)
@@ -23036,6 +23037,10 @@ class ZA_story_Base(ImageProcPythonCommand):
                 getattr(self, "_za_battle_debug_completed", None) or ())
             # 戦闘が続いていた（after の FIELD の確かめは済んだ）。次に after で FIELD を見た時もう一度確かめる
             state.pop("after_field_check", None)
+        if phase in ("ACTIVE_SEEN", "WAIT_ENTRY", "RETRY_ENTRY"):
+            # 12/21 F161: after で見た戦闘の表示は、その after の間だけ。紺の枠の候補・残った会話の印は1戦の間だけ
+            for name in ("after_battle_display_seen", "defeat_first_box", "comment_stayed_in_battle"):
+                state.pop(name, None)
         if phase == "ACTIVE_SEEN":
             # 29回目（確認役 28回目の指摘・問題5）: この1戦（状態を作り直すまで）で戦闘の始まりを見た印。戦闘を一度も見ないまま
             # 入口アイコン・ミッション達成を見た1戦を勝ちと書かない（戦闘の Step）
@@ -23330,12 +23335,154 @@ class ZA_story_Base(ImageProcPythonCommand):
         if not state.get("active_seen") or state.get("result_seen"):
             return False
         if not self._ZA_story_defeat_screen_visible():
-            return False
+            # 12/21 F161: 背景が明るいままの負け（ランク戦など）。戦闘の Step は白い会話を見ると after へ移るので、ここで見る
+            # 紺の枠は「戦闘の表示の後の最初の枠」
+            first_box = getattr(self, "_ZA_story_battle_first_box_navy", None)
+            if not (callable(first_box) and first_box(battle_flow_key, state)):
+                return False
+            # 12/22 F161: 枠が出る途中で上の黒い背景の判定だけが外れることがある。枠を確かめた後にもう一度見て、黒い背景なら
+            # 取り消さない確定の負けにする（候補のままだと、戻った後の会話で取り消された。12/22 06:06 X_LANK_MOVE12）
+            black_now = bool(self._ZA_story_defeat_screen_visible(confirm_seconds=0.0))
+        else:
+            black_now = True
+        if not black_now:
+            # 負けの候補。勝った時の白い会話を攻撃の A・B で送って見落とすと、勝った後の物語の紺の枠（ランクアップなど）を
+            # 先に見る。負けの後は会話もコインも出ずに FIELD へ戻る（負けの録画100本すべて）ので、FIELD の前に白・緑の会話、
+            # コイン、COMPLETE を見たら取り消す（_ZA_story_battle_first_box_cancel）。負けの記録は FIELD で戦闘前へ戻る時に書く
+            state["defeat_seen"] = True
+            state["defeat_first_box"] = True
+            return True
         state["defeat_seen"] = True
         note = getattr(self, "ZA_battle_outcome_note", None)
         if callable(note):
             note("trainer", "defeat", "black_screen", key=battle_flow_key)
         return True
+
+    def _ZA_story_battle_first_box_field(self, battle_flow_key, state):
+        """紺の枠で付けた負けの候補の後、勝った時の表示が無いまま FIELD へ戻っていたら、負けを確定する。FIELD なら True。
+
+        2026-12-22 F161（実機 06:06 X_LANK_MOVE12）: 暗転明けのコマを選択肢と見て A を押した時には、もう相手の前の FIELD で、
+        話しかけた会話（白・緑）を「勝った後の会話」として候補を取り消した。模擬では、負けを勝ちと書いて次へ進んだ。
+        A を押す前と Step の始めに見て、FIELD を見た後の会話では取り消さない。
+        """
+        if not (state.get("defeat_first_box") and state.get("defeat_seen")
+                and self.image_check("POKEMON_ZA_NO_BATTLE_FIELD_HARD_CHECK")):
+            return False
+        cancel = getattr(self, "_ZA_story_battle_first_box_cancel", None)
+        if callable(cancel) and cancel(battle_flow_key, state):
+            return False   # COMPLETE などが FIELD と同時に出ている（勝った後）
+        state.pop("defeat_first_box", None)
+        message = ("[BATTLE_FIRST_BOX] {}: FIELD after the navy box without a result sign "
+                   "-> defeat").format(battle_flow_key)
+        print(message)
+        trace = getattr(self, "_za_trace", None)
+        if callable(trace):
+            trace(message)
+        note = getattr(self, "ZA_battle_outcome_note", None)
+        if callable(note):
+            note("trainer", "defeat", "first_box_navy", key=battle_flow_key)
+        return True
+
+    def _ZA_story_battle_first_box_cancel(self, battle_flow_key, state):
+        """紺の枠で付けた負けの候補の後、FIELD へ戻る前に勝った時の表示を見たら取り消す。取り消したら True。"""
+        if not (state.get("defeat_first_box") and state.get("defeat_seen")):
+            return False
+        for picture in ("POKEMON_ZA_COIN_ICON", "POKEMON_ZA_TEXT_WHITE_COMMENT",
+                        "POKEMON_ZA_MISSION_COMPLETE", "POKEMON_ZA_TEXT_GREEN_COMMENT"):
+            if not self.image_check(picture):
+                continue
+            if (picture == "POKEMON_ZA_TEXT_GREEN_COMMENT"
+                    and self.image_check("POKEMON_ZA_TEXT_BLACK_COMMENT")):
+                continue   # 補完モードの緑の見本は紺の枠にも当たる
+            state.pop("defeat_first_box", None)
+            state.pop("defeat_seen", None)
+            message = ("[BATTLE_FIRST_BOX] {}: {} after the navy box before FIELD "
+                       "-> not defeat (story after a win)").format(battle_flow_key, picture)
+            print(message)
+            trace = getattr(self, "_za_trace", None)
+            if callable(trace):
+                trace(message)
+            return True
+        return False
+
+    # 2026-12-21 F161（ユーザー指定: 文字を見ない・暗転の順番など時間で変わるものを使わない・ボタン入力なしで変わる表示を使わない）:
+    # 対人戦の負けは、戦闘の表示が終わった後の最初の会話の枠が紺（ゲームの知らせ）。勝ちは相手の白い会話かコインが先に出る。
+    # 紺の枠はボタンを押すまで残る。録画（D:/Recording/ZA_battle_outcomes、12/14〜12/19 の対人の動画）で、負け111本すべてが
+    # 「戦闘の表示→紺の枠」（間に白い枠なし。14本は途中に白い会話があり、その後に戦闘の表示が戻っていた）。
+    # 勝った後にも物語の紺の枠は出るが、必ず白い会話かコインの後。
+    # - 白が先＝勝ち、とは決めない（1_STORY_SECOND_BATTLE は負けても物語が進み、相手の白い会話が先に出る）。
+    # - 相手がポケモンの戦闘は、勝った後にメガストーン入手などの紺系の枠が先に出るので使わない（黒い画面＋紺の枠で見る）。
+    #   種類の表では対人のままでも相手がポケモンの戦闘は、下の一覧で外す（2_STORY_MEGA_MOVE26 は勝った後の最初の枠が紺）。
+    ZA_STORY_BATTLE_FIRST_BOX_EXCLUDED_KEYS = frozenset((
+        "1_STORY_FARST_BATTLE",   # 専用の負けの処理（FARST_BATTLE_LOSE）がある・白い会話を見ても戦闘の Step に残る
+        "2_STORY_MEGA_MOVE26",    # ジガルデ（10%）
+        "2_STORY_ABSOL_MOVE12", "7_STORY_GURI_26",   # 戦闘の前にも紺の枠が出る・相手がポケモン
+        "2_STORY_TOWER_36"))
+    # 負けても物語が進む対人戦。コインを見ない限り勝ちと書かない（不明）
+    ZA_STORY_BATTLE_GOES_ON_AFTER_DEFEAT_KEYS = frozenset((
+        "1_STORY_SECOND_BATTLE", "1_STORY_THIRD_BATTLE", "8_STORY_STORY_LAST_6"))
+
+    def _ZA_story_battle_first_box_applies(self, battle_flow_key, state):
+        """最初の会話の枠の色で負けを見る対人戦か。"""
+        key = str(battle_flow_key or "")
+        if (key in self.ZA_STORY_BATTLE_FIRST_BOX_EXCLUDED_KEYS
+                or key in self.ZA_STORY_BATTLE_GOES_ON_AFTER_DEFEAT_KEYS
+                or int(state.get("rebattle", 1)) == 0
+                or state.get("comment_stayed_in_battle")
+                or state.get("defeat_seen")):
+            return False
+        return self.ZA_battle_kind(key) == "trainer"
+
+    def _ZA_story_battle_display_now(self):
+        """戦闘中の表示（相手のボールの列・逃げるの印・地図と重ならない Lv.）が見えるか。"""
+        return bool(self.image_check("POKEMON_ZA_BATTLE_BALL_CHECK")
+                    or self.image_check("POKEMON_ZA_ESCAPE")
+                    or (self.image_check("POKEMON_ZA_BATTLE_ACTIVE_LEVEL")
+                        and not self.image_check("POKEMON_ZA_NO_BATTLE_FIELD_HARD_CHECK")))
+
+    def _ZA_story_battle_first_box_navy(self, battle_flow_key, state, confirm_seconds=0.3):
+        """紺の会話の枠だけが出ているか（戦闘の表示・白い会話なし）。2回続けて同じ時だけ True。"""
+        if not self._ZA_story_battle_first_box_applies(battle_flow_key, state):
+            return False
+
+        def navy_only():
+            return bool(self.image_check("POKEMON_ZA_TEXT_BLACK_COMMENT")
+                        and not self.image_check("POKEMON_ZA_TEXT_WHITE_COMMENT")
+                        and not self._ZA_story_battle_display_now())
+
+        if not navy_only():
+            return False
+        self.wait(float(confirm_seconds))
+        if not navy_only():
+            return False
+        message = ("[BATTLE_FIRST_BOX] {}: navy box first after the battle display "
+                   "-> defeat candidate").format(battle_flow_key)
+        print(message)
+        trace = getattr(self, "_za_trace", None)
+        if callable(trace):
+            trace(message)
+        return True
+
+    def _ZA_story_battle_after_first_box(self, battle_flow_key, state):
+        """after で、戦闘の途中の会話の後に戦闘が続いて負けたか。負けなら True。
+
+        白い会話で after へ移った後も戦闘が続くことがある（場のポケモンが倒れて Lv. が出ない間は戦闘の Step へ戻らない）。
+        戦闘の表示を見たら、その前の白い会話は途中の会話だったので忘れ、次に出る枠を最初の枠として見る。
+        戦闘の表示を見ないままの紺の枠は、勝った後の物語なので負けにしない。
+        """
+        if not self._ZA_story_battle_first_box_applies(battle_flow_key, state):
+            return False
+        if (self.image_check("POKEMON_ZA_TEXT_WHITE_COMMENT")
+                or (self.image_check("POKEMON_ZA_TEXT_GREEN_COMMENT")
+                    # 補完モードの緑の見本は紺の枠にも当たる
+                    and not self.image_check("POKEMON_ZA_TEXT_BLACK_COMMENT"))):
+            state["after_battle_display_seen"] = False
+            return False
+        if self._ZA_story_battle_display_now():
+            state["after_battle_display_seen"] = True
+            return False
+        return bool(state.get("after_battle_display_seen")
+                    and self._ZA_story_battle_first_box_navy(battle_flow_key, state))
 
     def _ZA_story_guri_select_defeat_reset(self, reason):
         """GURI_114／116で共有する敗戦選択肢の累計を破棄する。"""
@@ -24381,6 +24528,13 @@ class ZA_story_Base(ImageProcPythonCommand):
         state = self._ZA_story_battle_flow_state(battle_flow_key)
         # 2026-12-14 F153: 戦闘後の処理（after）が「負けたら戦闘前へ戻すか」を決めるために、再戦する戦闘かを覚える
         state["rebattle"] = int(rebattle)
+        # 12/21 F161: 紺の枠で付けた負けの候補は、勝った時の表示を見たら取り消してから、下の従来の判定へ
+        first_box_cancel = getattr(self, "_ZA_story_battle_first_box_cancel", None)
+        if callable(first_box_cancel):
+            first_box_cancel(battle_flow_key, state)
+        first_box_field = getattr(self, "_ZA_story_battle_first_box_field", None)
+        if callable(first_box_field):
+            first_box_field(battle_flow_key, state)
         # 32回目（確認役 31回目の指摘・問題4。相談の結果）: 戻した戦闘前から始まった1戦（戻しの記録に4択があった）は、最初の A の前に
         # 記録の4択を1度見る。当たれば A も攻撃も送らない（_ZA_story_battle_step_end_picture_guard）
         end_guard = getattr(self, "_ZA_story_battle_step_end_picture_guard", None)
@@ -24948,6 +25102,9 @@ class ZA_story_Base(ImageProcPythonCommand):
                             trace(message)
                     self.wait(max(0.1, sleeptime))
                     return noprg_ret
+            if callable(first_box_field) and first_box_field(battle_flow_key, state):
+                # 12/22 F161: 読んだ後に FIELD へ戻っていた（暗転明けのコマが選択肢の見本に当たった）。A で話しかけない
+                return noprg_ret
             print(
                 f"[BATTLE_SELECT] {selection_picture} detected -> press A")
             if state.get("defeat_seen") and int(rebattle) != 0:
@@ -25489,6 +25646,7 @@ class ZA_story_Base(ImageProcPythonCommand):
                         battle_flow_key, "RESULT_SEEN",
                         "repeated_white_comment_after_active")
                     return prg_ret
+                state["comment_stayed_in_battle"] = True   # 12/21 F161
                 # 1枚だけの戦闘途中Comment。閉じた後もbattle Stepを
                 # 維持し、左下Lv.の再表示またはCOMPLETEを待つ。
                 state["field_result_count"] = 0
@@ -25498,6 +25656,7 @@ class ZA_story_Base(ImageProcPythonCommand):
                 # 専用勝利画像がある戦闘では、白／緑コメントや
                 # COMMENT_MARKERだけで敗北・勝利を決めない。会話を送り、
                 # functionに留まって専用画像またはBLACK_COMMENTを待つ。
+                state["comment_stayed_in_battle"] = True   # 12/21 F161
                 self.pressRep(
                     Button.B, repeat=1, duration=0.15,
                     wait=0.5, interval=0.1)
@@ -27558,6 +27717,18 @@ class ZA_story_Base(ImageProcPythonCommand):
             if callable(note):
                 note(None, "win", verdict_source + "_after", key=outcome_key)
             return (verdict, verdict_source)
+        if verdict is None:
+            # 12/21 F161: 途中の会話の後に戦闘が続き、次に最初に出た枠が紺なら負け
+            after_first_box = getattr(self, "_ZA_story_battle_after_first_box", None)
+            if callable(after_first_box) and after_first_box(outcome_key, state):
+                # 12/22 F161: 枠が出る途中で上の判定だけが外れた時は、もう一度見て黒い背景なら取り消さない確定の負けにする
+                try:
+                    verdict, verdict_source = judge(outcome_key, state, confirm_seconds=0.0)
+                except Exception:
+                    verdict, verdict_source = (None, "")
+                if verdict == "defeat":
+                    return (verdict, verdict_source)
+                return ("defeat", "first_box_navy")
         if verdict is None and self.image_check("POKEMON_ZA_MISSION_COMPLETE"):
             # 12/15 F153（12回目。確認役 11回目の指摘）: after で COMPLETE（ランク戦などのミッション達成。4文字のうち3つ）を
             # 見たら確かな勝ちにする。戦闘の Step が途中の白い会話で after へ移った後に勝つと、COMPLETE を見るのは after
@@ -28453,9 +28624,14 @@ class ZA_story_Base(ImageProcPythonCommand):
         """
         del sleeptime  # 呼び出し互換用（入力しないので待たない）
         note = getattr(self, "ZA_battle_outcome_note", None)
-        if callable(note):
+        # 12/21 F161: 最初の枠が紺というだけの負けは候補（戦闘の Step が FIELD の前に会話・コインを見たら取り消す。
+        # 負けの記録は FIELD で戦闘前へ戻る時）
+        first_box = str(picture) == "first_box_navy"
+        if callable(note) and not first_box:
             note(None, "defeat", "{}_after".format(picture), key=battle_flow_key)
         state["defeat_seen"] = True
+        if first_box:
+            state["defeat_first_box"] = True
         if int(state.get("rebattle", 1)) == 0:
             # 負けても進む戦闘: 以降は判定しない（負けの後のコインを勝ちにしない・選択肢に B だけを送り続けない）。
             # 選択肢は A、ほかは B で従来どおり送る
@@ -28749,6 +28925,9 @@ class ZA_story_Base(ImageProcPythonCommand):
                 back_pending = getattr(self, "_ZA_story_battle_back_pending", None)
                 back_unknown = bool(not partner_unknown and stop_reason in ("field", "endpicture")
                                     and callable(back_pending) and back_pending(battle_flow_key, state))
+                # 12/21 F161: 負けても物語が進む対人戦は、先へ進んだことが勝ちの根拠にならない
+                goes_on_unknown = bool(str(battle_flow_key) in getattr(
+                    self, "ZA_STORY_BATTLE_GOES_ON_AFTER_DEFEAT_KEYS", ()))
                 # 27回目は、会話の前に始まった戦闘（stray）の後に終わりの絵を見た1戦を不明と書いていた。28回目（確認役 27回目の指摘・
                 # 問題2。相談の結果）: FIELD と同じに戻す（勝ちの記入の無い1戦は「endpicture_after_stray」の勝ち。stray の1戦の勝ちは
                 # 戦闘の Step が「coin_stray」と書く）。目当ての戦闘の後にだけ出る終わりの絵（4択）で次へ進む時は、stray とみた1戦が
@@ -28762,7 +28941,11 @@ class ZA_story_Base(ImageProcPythonCommand):
                 if (callable(last_result) and callable(note) and not kept_unknown
                         and not (policy and not state["result_seen"] and stop_reason == "field")
                         and last_result(battle_flow_key) not in ("win", "defeat")):
-                    if partner_unknown or back_unknown:
+                    if goes_on_unknown and not (partner_unknown or back_unknown):
+                        if last_result(battle_flow_key) != "unknown":
+                            note(None, "unknown", "{}_goes_on_after_defeat".format(stop_reason),
+                                 key=battle_flow_key)
+                    elif partner_unknown or back_unknown:
                         if last_result(battle_flow_key) != "unknown":
                             if partner_unknown:
                                 unknown_source = "{}_after_partner{}".format(
@@ -31367,12 +31550,16 @@ class ZA_story_Base(ImageProcPythonCommand):
     #       ダッシュは5回とも2手目の終わりで人が通りのずっと奥に残り（進みが足りない）、3手目が建物の壁に当たって LAST_20 の
     #       出来事が始まらなかった（続けて走る3回・手ごとに止まる1回・2手目だけ歩き1回）。ユーザー指摘「追いかけイベントのため
     #       ダッシュしない区間では」。追いかける場面では走れず、短くしたダッシュの秒数のぶん進みが足りない（ABSOL_MOVE1 と同じ）→ 歩き
+    # 2_STORY_TOWER_21: ガイと一緒に探偵事務所へ向かうイベントの中の3区間（12/20 F160）。12/15 00:44 の録画で、ダッシュの操作を出しても
+    #       ミニマップの速さは歩きと同じ約7 px/秒（同じ録画の TOWER_19 のダッシュは 10〜11）。歩きの速さのまま短い秒数しか動かず、
+    #       16m手前で止まって TOWER_22 の会話が始まらなかった。ユーザー指定「イベントだったためダッシュ不可でもおかしくない
+    #       21はダッシュ不可としてください」→ 歩き
     # 7_STORY_GURI_86〜128（フラダリラボの中。11/26 F032）: カードキーの取り漏れ・警備に見つかって戻る区間で、わざとの戻しや
     #       取り漏れの戻りの後の1周は歩きになる。ユーザー指定「1回ダッシュしてもアイテム取得漏れの戻りで歩きにするなら意味が
     #       もうない」「ラボ内で取得漏れなどがあった場合に歩きにするのであればわざわざダッシュと分ける意味がない」→ ラボの中は全部歩き。
     #       （11/20 の「ラボは全部ダッシュ」より優先。GURI_87・113 のダッシュの秒の直し（F030）は歩きでは使われない）
     ZA_DASH_STORY_INFEASIBLE_ROUTES = frozenset({"1_STORY_OUT_HOTEL_Z_6", "1_STORY_OUT_HOTEL_Z_45",
-                                                 "2_STORY_TOWER_40", "2_STORY_TOWER_70",
+                                                 "2_STORY_TOWER_21", "2_STORY_TOWER_40", "2_STORY_TOWER_70",
                                                  "2_STORY_ABSOL_MOVE1", "8_STORY_STORY_LAST_10",
                                                  "8_STORY_STORY_LAST_19"}) | frozenset(
                                                      "7_STORY_GURI_{}".format(index) for index in range(86, 129))
@@ -52936,6 +53123,7 @@ class ZA_story_Base(ImageProcPythonCommand):
     ZA_DASH_GATE_SEARCH_MOVES = ((90, 1.2), (180, 0.5), (180, 0.5), (180, 0.5),
                                  (0, 0.5), (0, 0.5), (0, 0.5), (0, 0.5), (0, 0.5), (0, 0.5))
     ZA_DASH_GATE_SEARCH_WITHIN = 20.0   # ダッシュの終わりからこの秒数の間の A 待ちだけ
+    ZA_DASH_GATE_SEARCH_STAY_LOOKS = 5  # 動く前にその場で見る回数（0.2 秒おき）
 
     def ZA_dash_gate_search(self, key, pictures):
         """ダッシュで着いた直後の入口の A 待ちで、A が見えない時に近くを歩いて探す。見つかれば True。"""
@@ -52948,9 +53136,21 @@ class ZA_story_Base(ImageProcPythonCommand):
         if not self.image_check("POKEMON_ZA_NO_BATTLE_FIELD_HARD_CHECK"):
             return False
         trace = getattr(self, "_za_trace", None)
+        second_look = getattr(self, "ZA_story_entry_a_second_look", None)
+        # 着いた直後は A の表示が少し遅れて出ることがある。離れる前に、その場で約1秒見続ける（2026-12-22 F163）
+        for _ in range(self.ZA_DASH_GATE_SEARCH_STAY_LOOKS):
+            self.wait(0.2)
+            if (self.ZA_story_movement_a_check(pictures)
+                    or (callable(second_look) and second_look(key, pictures))):
+                message = "[DASH_GATE_SEARCH] {}: found without moving".format(route)
+                print(message)
+                if callable(trace):
+                    trace(message)
+                return True
         for index, (angle, seconds) in enumerate(self.ZA_DASH_GATE_SEARCH_MOVES):
             self.press(Direction(Stick.LEFT, angle), duration=seconds, wait=0.4)
-            if self.ZA_story_wait_movement_a(pictures, timeout=0.0):
+            if (self.ZA_story_wait_movement_a(pictures, timeout=0.0)
+                    or (callable(second_look) and second_look(key, pictures))):
                 message = "[DASH_GATE_SEARCH] {}: found after move {} ({}deg {}s)".format(route, index + 1, angle, seconds)
                 print(message)
                 if callable(trace):
@@ -52961,6 +53161,109 @@ class ZA_story_Base(ImageProcPythonCommand):
         if callable(trace):
             trace(message)
         return False
+
+    def ZA_story_entry_a_miss_trace(self, key, seconds):
+        """入口の A 待ちが外れた時の一致率を「エラー時の記録」に残す（2026-12-22 F163。判定は変えない）。"""
+        trace = getattr(self, "_za_trace", None)
+        if not callable(trace):
+            return
+        detection = getattr(self, "last_action_prompt_detection", None)
+        ranking = detection.get("ranking") if isinstance(detection, dict) else None
+        best = ranking[0] if ranking else {}
+        trace("[ENTRY_A] {}: first look {:.1f}s missed score={} position={}".format(
+            str(key).lstrip("_").upper(), float(seconds), best.get("score"), best.get("position")))
+
+    # 入口の「A はいる」の見直し（2026-12-22 F163）。通常の判定は濃淡の一致率なので、白い文字の後ろが明るいと
+    # 表示中でも合格に届かない（MAPPING_38 0.81・44 0.82・96 0.85・99 0.77。離れて探し始め、37→38 は7回繰り返した）。
+    # 画素ごとに一番暗い色（白い文字は明るいまま、色付きの背景は暗くなる）からまわりの明るさを引き、文字の形だけを比べる。
+    # 実機の4場面で「はいる」は 0.86〜0.99、次に近い文字は 0.61〜0.69。別の文字（話しかけるなど）の方が近ければ通さない
+    ZA_ENTRY_A_SECOND_LOOK_SCORE = 0.80
+    ZA_ENTRY_A_SECOND_LOOK_MARGIN = 0.10
+    ZA_ENTRY_A_SECOND_LOOK_X = 689        # A の丸は画面の横の決まった位置に出る（catalog.json の notes）
+
+    @staticmethod
+    def ZA_story_entry_a_shape(image):
+        """白い文字の形: 画素ごとの一番暗い色から、まわりの明るさを引く。"""
+        import numpy as np
+        dark = image.min(axis=2).astype(np.float32)
+        return dark - cv2.GaussianBlur(dark, (0, 0), 3)
+
+    def ZA_story_entry_a_second_look(self, key, pictures):
+        """入口の A 待ちが外れた時に、同じ場所の文字の形が「はいる」かを1枚だけ見直す。"""
+        if (tuple(pictures) != ("POKEMON_ZA_IN_MARKER",)
+                or getattr(self, "_command_supplemental_session", None) is not None):
+            return False      # 補完モード（日本語の文字が出ない）は A の丸だけの判定に任せる
+        try:
+            try:
+                from Commands.PythonCommands.LocalFunction import ActionPromptCheck as action_prompt
+            except ModuleNotFoundError as error:
+                if not str(getattr(error, "name", "")).startswith("Commands"):
+                    raise
+                from LocalFunction import ActionPromptCheck as action_prompt
+            frame = read_command_frame(self)
+            if frame is None:
+                return False
+            root = action_prompt._root(self)
+            rows = action_prompt._catalog(root)
+            place = action_prompt.rank_action_prompt_candidates(
+                frame, action_prompt.select_candidates(rows, pictures), template_root=root)
+            place = place[0] if place else {}
+            position = place.get("position")
+            if (place.get("score") is None or position is None
+                    or abs(int(position[0]) - self.ZA_ENTRY_A_SECOND_LOOK_X) > 3):
+                return False
+            scores = self._za_entry_a_shape_scores(frame, rows, root, int(position[0]), int(position[1]))
+        except (ImportError, OSError, ValueError, cv2.error) as error:
+            print("[ENTRY_A] 見直しに失敗: {}".format(error))
+            return False
+        own = max([score for picture, score in scores if picture in pictures] or [0.0])
+        other = max([score for picture, score in scores if picture not in pictures] or [0.0])
+        found = (own >= self.ZA_ENTRY_A_SECOND_LOOK_SCORE
+                 and own - other >= self.ZA_ENTRY_A_SECOND_LOOK_MARGIN)
+        message = "[ENTRY_A] {}: second look {} own={:.3f} other={:.3f} position={}".format(
+            str(key).lstrip("_").upper(), "found" if found else "missed", own, other, list(position))
+        print(message)
+        trace = getattr(self, "_za_trace", None)
+        if callable(trace):
+            trace(message)
+        return found
+
+    def _za_entry_a_shape_scores(self, frame, rows, root, left, top):
+        """(left, top) に置いた各文字の見本との、形の一致率（picture, score）。1画素のずれまで見る。"""
+        import numpy as np
+        border = 12
+        padded = cv2.copyMakeBorder(frame, border, border, border, border, cv2.BORDER_REPLICATE)
+        result = []
+        for row in rows:
+            if not row.get("mask_path"):
+                continue
+            template = cv2.imdecode(np.fromfile(os.path.join(root, row["template_path"]), dtype=np.uint8),
+                                    cv2.IMREAD_COLOR)
+            mask = cv2.imdecode(np.fromfile(os.path.join(root, row["mask_path"]), dtype=np.uint8),
+                                cv2.IMREAD_GRAYSCALE)
+            if template is None or mask is None or template.shape[:2] != mask.shape[:2]:
+                continue
+            height, width = mask.shape
+            area = padded[top:top + height + 2 * border, left:left + width + 2 * border]
+            if area.shape[:2] != (height + 2 * border, width + 2 * border):
+                continue
+            chosen = mask > 0
+            shape = self.ZA_story_entry_a_shape(
+                cv2.copyMakeBorder(template, border, border, border, border, cv2.BORDER_REPLICATE)
+            )[border:border + height, border:border + width][chosen]
+            shape = shape - shape.mean()
+            screen = self.ZA_story_entry_a_shape(area)
+            best = 0.0
+            for down in (-1, 0, 1):
+                for right in (-1, 0, 1):
+                    part = screen[border + down:border + down + height,
+                                  border + right:border + right + width][chosen]
+                    part = part - part.mean()
+                    size = float(np.sqrt((part * part).sum() * (shape * shape).sum()))
+                    if size > 0.0:
+                        best = max(best, float((part * shape).sum()) / size)
+            result.append((row["picture"], best))
+        return result
 
     def ZA_story_wait_entry_a(self, key, pictures=("POKEMON_ZA_IN_MARKER",), timeout=3.0,
                               restart=True, restore_view=False):
@@ -52989,6 +53292,13 @@ class ZA_story_Base(ImageProcPythonCommand):
         first_look = (a_wait_seconds(key, pictures, tried=already_tried, default=timeout)
                       if callable(a_wait_seconds) else timeout)
         if self.ZA_story_wait_movement_a(pictures, timeout=first_look):
+            return True
+        entry_miss = getattr(self, "ZA_story_entry_a_miss_trace", None)
+        if callable(entry_miss):
+            entry_miss(key, first_look)
+        # 通常の判定に届かない背景（明るい石畳・白い壁・光る看板）でも、文字の形で「はいる」と分かれば通す（2026-12-22 F163）
+        second_look = getattr(self, "ZA_story_entry_a_second_look", None)
+        if callable(second_look) and second_look(key, pictures):
             return True
         # ダッシュで着いた直後は、近く（前・左右）を歩いて A を探す（A_Nocheck の空押しより先。2026-11-17）
         search = getattr(self, "ZA_dash_gate_search", None)
@@ -55930,7 +56240,8 @@ class ZA_story_Base(ImageProcPythonCommand):
     # 手持ちの欄も明るい壁に重なってオーダイルのアイコンが 0.59（閾値 0.8）に下がり、FIELD の確認が要る
     # A_Nocheck も使えないため、05:24 から地図からの入り直しを繰り返した（03:24・04:24・04:30 は画角が違い A_Nocheck で入れた）。
     # この扉だけ、「A はいる」が一番近い候補で 0.80 以上なら A を押し、暗転（扉に入った）を確かめてから進む。
-    ZA_QUASAR_DOOR_ENTER_ID = "enter_ja"
+    # 「はいる」の見本は複数ある（2026-12-22 F163 で明るい背景用を追加）ので、見本の名前ではなく種類で比べる
+    ZA_QUASAR_DOOR_ENTER_PICTURE = "POKEMON_ZA_IN_MARKER"
     ZA_QUASAR_DOOR_ENTER_MIN = 0.80
     ZA_QUASAR_DOOR_LOOK_SECONDS = 3.0
     ZA_QUASAR_DOOR_MAX_TRIES = 5
@@ -55950,7 +56261,7 @@ class ZA_story_Base(ImageProcPythonCommand):
             ranking = [row for row in detection.get("ranking", ()) if row.get("score") is not None]
             top = ranking[0] if ranking else {}
             score = float(top.get("score") or 0.0)
-            is_enter = top.get("id") == self.ZA_QUASAR_DOOR_ENTER_ID
+            is_enter = top.get("picture") == self.ZA_QUASAR_DOOR_ENTER_PICTURE
             if is_enter:
                 best = max(best, score)
             if (is_enter and score >= self.ZA_QUASAR_DOOR_ENTER_MIN
