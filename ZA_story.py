@@ -645,10 +645,10 @@ class ZA_story_Base(ImageProcPythonCommand):
     ZA_STORY_YUKARI_48_ITEM_WINDOW_TIMEOUT_SECONDS = 60.0
     ZA_STORY_YUKARI_48_FIELD_TIMEOUT_SECONDS = 10.0
     ZA_STORY_EVENT_ENTRY_RECOVERY_SECONDS_BY_STATE = {
-        # ABSOLは会話・選択肢の後に長い戦闘開始演出が入るため、通常の
-        # 120秒では正常な演出中にMOVE14へ戻してしまう場合に備え、
-        # 個別指定として明示しておく（現状はデフォルトと同値）。
-        "2_STORY_ABSOL_MOVE17": 120.0,
+        # 初めて話しかけた時だけ会話が約100秒続き、その後に相手の前で話しかけ直して対戦に入る。
+        # 120秒では、相手の前に立った約15秒後に毎回 MOVE14 へ戻していた（クリア回 10/14 15:49:20→15:51:20 と、
+        # 12/16 2回・12/22 09:17。約7〜12分の遠回り）。チケットは足りている（6000/6000）ので戻る必要は無い（12/22 F166）
+        "2_STORY_ABSOL_MOVE17": 300.0,
         # 3章の打ち合わせ（MEGA_MOVE2）は会話が約2分続く（クリア回の動画 28:35〜30:40）。
         # 120秒では打ち合わせの途中・直後に戻してしまう（11/19 7:38 に発生）。
         "3_STORY_MEGA_MOVE2": 300.0,
@@ -7938,7 +7938,7 @@ class ZA_story_Base(ImageProcPythonCommand):
             choice_black_background_guard=1,
             red_edge_relock_view_seconds=0.25,
             red_edge_relock_view_strength=1.0):
-        if mode == 11:
+        if mode in (11, 12):
             # 格闘の◎の見本（X・Y）が無い間は、1回も攻撃しなくなるので、今までの mode 0 で戦う（F053）
             mode11_slots=("X", "Y")
             if not any(
@@ -8030,15 +8030,16 @@ class ZA_story_Base(ImageProcPythonCommand):
         # mode 0 と同じ設定から、攻撃を X・Y だけにし、攻撃できるかを格闘の◎で判定する。mode 0 を使うほかの戦闘は変えない。
         # 高速攻撃の試験（MEGA_FAST_ATTACK）は 2026-11-29 にユーザー指示で一旦削除（X メニュー・− の逃げる画面のどちらの形も）。
         # アブソル戦だけは逃げるの印（POKEMON_ZA_ESCAPE）が出ていないので、− の2択は開かない見込み（F053）
-        elif mode == 11:
+        # mode 12 は mode 11 と同じ設定のまま、戦闘中の動きだけを ZA_mega_absol_step に替える（2026-12-22 F165）
+        elif mode in (11, 12):
             absol_dirs=(20, 340, 40, 300)
             absol_yaction=1
             # 攻撃は X・Y の技だけ（ロックオン直後に◎を見ずに送る A は使わない）
             lockon_unchecked_a=0
             # 前の戦闘の「C+ 活性化中」の時間を持ち越さない
             self._za_mega_fight_cplus_until=0.0
-            message="[MEGA_MODE11] start dirs={} X={} Y={}".format(
-                absol_dirs, 1, absol_yaction)
+            message="[MEGA_MODE{}] start dirs={} X={} Y={}".format(
+                mode, absol_dirs, 1, absol_yaction)
             print(message)
             self._za_trace(message)
             battle_result = self.ZA_mega_evolution_battle(
@@ -8055,7 +8056,8 @@ class ZA_story_Base(ImageProcPythonCommand):
                 red_edge_before_rclick=red_edge_before_rclick,
                 lockon_unchecked_a=lockon_unchecked_a,
                 choice_black_background_guard=choice_black_background_guard,
-                fight_super_xy=1)
+                fight_super_xy=1,
+                absol_mode=int(mode == 12))
             if battle_result == "BATTLE_IDENTITY_MISMATCH":
                 return battle_result
             if battle_result:
@@ -15845,7 +15847,405 @@ class ZA_story_Base(ImageProcPythonCommand):
             trace(message)
         return True
 
-    def ZA_mega_evolution_battle(self,usenum=1,Xaction=0,Aaction=0,Yaction=0,Baction=0,mode=0,dir1=0,dir2=0,dir3=0,dir4=0,see_r=0, escape_flag=0,target_count_threshold_arg=15,no_target_count_threshold_arg=15,endpicture="",end2picture="",lockon_rclick=1,field_resume_dir4_seconds=10.0,red_edge_y_renda_seconds=0.0,dir5=-1,field_resume_dir5_seconds=4.0,attack_unavailable_y_dodge=0,mode4_view_nudge=0,last_battle_mode=0,movemode=0,Z_Gaurd=0,Cplus_attack=0,red_edge_y_repeat=0,testmode1=0,battle_identity_picture="",mode4_yellow_hp_roll_seconds=0.0,mode4_yellow_hp_attack_wait_seconds=5.0,red_edge_roll_angle=-1.0,battle_roll_only=0,red_edge_roll_with_view=0,field_resume_attack_only_seconds=0.0,field_resume_roll_suppress_seconds=2.0,field_resume_post_attack_roll_seconds=0.0,red_edge_before_rclick=0,lockon_unchecked_a=0,choice_black_background_guard=0,lockon_unchecked_ay_loop=0,red_edge_relock_view_seconds=0.0,red_edge_relock_view_strength=1.0,fight_super_xy=0):
+    # mode 12: 暴走メガアブソル戦専用（2026-12-22 F165 ユーザー指定）。
+    # 「地面が攻撃の色になったらローリングで離れる（画面下に移動）」「白色などアブソル判定できるものを用意してそちらに対して、体を向けて
+    #   ロックオンする」「アブソル中心にしての攻撃以外はあまり頑張って回避しなくていい」
+    # 負け・再挑戦・会話・勝ちの扱いは今までの ZA_mega_evolution_battle のまま。敵のHPバーが見える戦闘中の動きだけをここで決める。
+    # 見分けは色だけ（文字は見ない）。録画44本（12/15〜16）: 今の方式で技の欄が出ていたのは21%、白い体が見えていたのは61%。
+    # 赤い円は約50秒に1回、輪が出てから約1.5秒でプレイヤーまで広がり、3〜4.5秒で消える。
+    ZA_ABSOL_BATTLE_MODE = 12            # 今までの方式へ戻す時は 11
+    ZA_ABSOL_STEP_SECONDS = 3.0          # 外側の確認（会話・再挑戦など）へ戻るまでの秒
+    ZA_ABSOL_RED_MIN = 400               # 赤い円とみる画素数（640x360）
+    ZA_ABSOL_RED_CONFIRM = 0.15          # この秒だけ続いたら攻撃とみる
+    ZA_ABSOL_RED_CLEAR = 0.4             # 消えてからこの秒で終わり
+    ZA_ABSOL_DODGE_MAX = 10.0            # 1回の回避の上限（秒）。光が約4秒、円が3〜4.5秒
+    ZA_ABSOL_ROLLS = 6                   # 円の外へ出たら、この回数の前でも転がるのをやめる
+    ZA_ABSOL_RED_FEET = 285              # 赤い円の手前の端がこれより上（奥）なら、プレイヤーは円の外（640x360 の y）
+    # 前ぶれ: 赤い円の前に、桃色の強い光が3〜4秒続く。主人公は円を1回まともに受けると倒れる（12/22 の1・4戦目）ので、
+    # 光が見えたらすぐ離れ始める。空の桃色の割合を約0.4秒でならした値: 実機の4戦（382秒）で円6回すべてを前に気づけ、
+    # 空振りは9回（失うのは2秒ほどの攻撃だけ）
+    ZA_ABSOL_GLOW_MIN = 0.15
+    ZA_ABSOL_GLOW_SMOOTH = 0.4
+    ZA_ABSOL_GLOW_NEAR_MIN = 0.25        # アブソルが近い時は体の周りの光が映るので、境目を上げる
+    ZA_ABSOL_GLOW_CLEAR = 1.2            # 光も円も無いままこの秒で、離れるのをやめる
+    ZA_ABSOL_GLOW_LIMIT = 5.0            # 前ぶれは長くて4秒ほど。この秒で円が出なければ空振りとみてやめる
+    ZA_ABSOL_GLOW_IGNORE = 6.0           # 空振りの後、この秒は光を見ない（赤い円は見る）
+    ZA_ABSOL_WALL_MIN = 0.25             # 足元の紫の幕（場の端の壁）の割合。背にしている時は下がれないので横へ動く
+    ZA_ABSOL_DANGER_MIN = 0.3            # 画面の縁の赤の割合。主人公の体力がわずか（3戦目はこの後の斬撃1回で倒れた）
+    ZA_ABSOL_SCENE_LIMIT = 25.0          # メガシンカなどの演出を待つ上限（秒）
+    ZA_ABSOL_BLACK_LIMIT = 2.8           # 黒い画面がこの秒続いたら負け（メガシンカの演出の始まりは約2秒、負けは3.5秒以上）
+    ZA_ABSOL_ROLL_INTERVAL = 0.6
+    ZA_ABSOL_LOCK_WAIT = 0.6             # ZL を押してから技の欄が出るのを待つ秒
+    ZA_ABSOL_RELEASE_GAP = 0.12          # ZL を離してから押し直すまで（離したことをゲームに読ませる。ZA_ZL_ACTION の 0.1秒と同じ理由）
+    ZA_ABSOL_PANEL_HOLD = 0.6            # 技の欄が読めなくても、この秒はロックオン中とみて ZL を離さない（演出が重なった1コマなど）
+    ZA_ABSOL_RED_LIMIT = 3               # 技を出せないまま続けてこの回数避けた時は見間違いとみて、しばらく赤を見ない
+    ZA_ABSOL_RED_IGNORE = 8.0
+    ZA_ABSOL_NO_ATTACK_LIMIT = 15.0      # この秒、技を1回も出せなければ、今までの方式へ ZA_ABSOL_LEGACY_SECONDS 秒だけ任せる
+    ZA_ABSOL_LEGACY_SECONDS = 6.0
+
+    @staticmethod
+    def ZA_absol_look(frame):
+        """1コマから、技の欄（ロックオン中）・赤い円・アブソルの白い体・敵のHPバーを色で見る。
+
+        返り値の座標は 640x360。red=(画素数, 中心x, 中心y, 下端y)、body=(面積, x, y, 幅, 高さ)。無い時は None。
+        """
+        import numpy as np
+        small = cv2.resize(frame[:, :, :3], (640, 360), interpolation=cv2.INTER_AREA)
+        hue, sat, val = cv2.split(cv2.cvtColor(small, cv2.COLOR_BGR2HSV))
+        # 敵の名前・HP、自分のHP、右の戦闘ログ、技の欄とメガのゲージは見ない
+        usable = np.ones((360, 640), np.uint8)
+        usable[:32] = 0
+        usable[250:, :195] = 0
+        usable[98:176, 438:] = 0
+        usable[238:, 455:] = 0
+
+        def patch(x, y):
+            area = (slice(y - 7, y + 7), slice(x - 7, x + 7))
+            return float(sat[area].mean()), float(val[area].mean())
+
+        # 技の欄は右と下のひし形が灰色（地面は桃色で彩度が高い）
+        right, bottom = patch(522, 296), patch(504, 314)
+        panel = bool((right[0] < 75 and right[1] > 90) or (bottom[0] < 60 and 100 < bottom[1] < 225))
+        mask = (((hue <= 5) | (hue >= 173)) & (sat >= 212) & (val >= 105)).astype(np.uint8) * usable
+        # 主人公の体力がわずかな時の赤い画面の縁（幅はまちまち）は円ではないので、内側だけを見る
+        edge = np.zeros((360, 640), bool)
+        edge[60:330, :16] = True
+        edge[60:330, 624:] = True
+        danger = float((((hue <= 4) | (hue >= 176)) & (sat >= 225) & (val >= 150))[edge].mean())
+        mask[:100] = 0
+        mask[:, :72] = 0
+        mask[:, 568:] = 0
+        mask[325:] = 0
+        feet = (slice(270, 340), slice(200, 450))
+        wall = float(((hue[feet] >= 132) & (hue[feet] <= 156) & (sat[feet] >= 110) & (val[feet] >= 130)).mean())
+        mask = cv2.morphologyEx(mask, cv2.MORPH_OPEN, np.ones((3, 3), np.uint8))
+        count, red = int(mask.sum()), None
+        if count >= 250:
+            ys, xs = np.nonzero(mask)
+            red = (count, int(np.median(xs)), int(np.median(ys)), int(np.percentile(ys, 97)))
+        white = ((sat <= 70) & (val >= 170)).astype(np.uint8) * usable
+        white = cv2.morphologyEx(white, cv2.MORPH_CLOSE, np.ones((5, 5), np.uint8))
+        total, _, stats, centers = cv2.connectedComponentsWithStats(white)
+        body = None
+        for index in range(1, total):
+            width, height, area = (int(value) for value in stats[index][2:5])
+            x, y = int(centers[index][0]), int(centers[index][1])
+            if area < 110 or width < 9 or height < 11 or height > 8 * width or width > 5 * height:
+                continue
+            if area < 600 and 285 <= x <= 360 and y >= 140:
+                continue   # 主人公の白い帽子
+            if area < 900 and y > 215:
+                continue   # 下のほうの小さな白（光・手持ち）
+            # 白い斬撃は大きくてもすき間が多い（体は詰まっている）ので、詰まり具合で割り引く
+            score = area * area / float(width * height)
+            if body is None or score > body[0]:
+                body = (score, area, x, y, width, height)
+        body = body[1:] if body else None
+        # 前ぶれの光: 白い体を除いた空のうち、明るい桃色の割合
+        sky_hue, sky_sat, sky_val = hue[34:112, 30:610], sat[34:112, 30:610], val[34:112, 30:610]
+        sky = ~((sky_sat < 70) & (sky_val > 150))
+        glow = sky & (sky_hue >= 140) & (sky_hue <= 170) & (sky_val >= 130) & (sky_sat >= 80)
+        burst = float(glow.sum()) / float(sky.sum()) if int(sky.sum()) > 3000 else 0.0
+        # 敵のHPバー: 左端から緑・黄・赤が続く長さ（満タンで約218）。演出の紫の空や光では続かない（録画80コマで見間違い0）
+        bar_hue, bar_sat, bar_val = hue[45:49, 210:432], sat[45:49, 210:432], val[45:49, 210:432]
+        color = ((bar_hue >= 20) & (bar_hue <= 85)) | (bar_hue <= 6) | (bar_hue >= 174)
+        filled = (color & (bar_sat > 120) & (bar_val > 130)).all(axis=0)
+        starts = np.nonzero(filled[:8])[0]
+        bar = 0
+        if len(starts):
+            tail = filled[starts[0]:]
+            bar = int(len(tail) if tail.all() else np.argmin(tail))
+        return {"panel": panel, "red": red, "body": body, "bar": bar if bar >= 3 else 0, "burst": burst,
+                "black": bool(float(val.mean()) < 6.0), "wall": wall, "danger": danger}
+
+    def _za_absol_fighting(self, look):
+        """アブソルと戦っている画面か。HPバーが読めない時（残りわずか・斬撃が重なる）は敵の名前で見る。"""
+        return bool(look["bar"] or self.image_check("POKEMON_ZA_MEGA_ABSOL_BATTLE_NAME"))
+
+    @staticmethod
+    def ZA_absol_away_angle(red):
+        """赤い円の中心から離れる左スティックの角度（画面の上が90度）。中心が分からなければ画面の下。"""
+        if not red:
+            return 270.0
+        dx, dy = 320 - red[1], 310 - red[2]    # プレイヤーはだいたい画面の下の中央
+        angle = math.degrees(math.atan2(-dy, dx)) % 360.0
+        return min(330.0, max(210.0, angle)) if 180.0 <= angle <= 360.0 else 270.0
+
+    def _za_absol_back_angle(self, look, angle=270.0):
+        """下がる向き。壁を背にしている間は、アブソルと反対の側へ横に動く（一度決めた側を続ける）。"""
+        state, now = self._za_absol, time.monotonic()
+        if look.get("wall", 0.0) >= float(self.ZA_ABSOL_WALL_MIN):
+            if now >= state["slip_until"]:
+                center = (look.get("red") or look.get("body") or (0, 320))[1]
+                state["slip"] = 200.0 if center >= 320 else 340.0
+            state["slip_until"] = now + 1.5
+        return state["slip"] if now < state["slip_until"] else angle
+
+    def ZA_absol_reset(self):
+        now = time.monotonic()
+        self._za_absol = {"side": 180.0, "legacy_until": 0.0, "view": None, "left": None, "released_at": 0.0,
+                          "panel_at": 0.0, "red_since": None, "red_count": 0, "red_ignore_until": 0.0, "flip_at": 0.0,
+                          "strafe": 0.0, "attack_at": now, "step_at": now, "glow": 0.0, "glow_at": now, "glow_ignore_until": 0.0,
+                          "slip": 200.0, "slip_until": 0.0,
+                          "looks": 0, "locked": 0, "seen": 0, "attacks": 0,
+                          "dodges": 0, "log_at": 0.0}
+        return self._za_absol
+
+    def ZA_absol_legacy_now(self):
+        """今までの方式へ任せている間か。"""
+        state = getattr(self, "_za_absol", None) or {}
+        return time.monotonic() < float(state.get("legacy_until", 0.0))
+
+    def _za_absol_view(self, angle=None, strength=1.0):
+        """右スティックを保持する。angle=None で離す。"""
+        state = self._za_absol
+        wanted = None if angle is None else (float(angle), round(float(strength), 2))
+        if state["view"] and state["view"][0] == wanted:
+            return
+        if state["view"]:
+            held, state["view"] = state["view"][1], None
+            if getattr(self, "keys", None) is not None:   # Command の停止の途中は、停止の処理が全部離している
+                self.holdEnd(held)
+        if wanted:
+            direction = Direction(Stick.RIGHT, wanted[0], wanted[1])
+            self.hold(direction, wait=0.0)
+            state["view"] = (wanted, direction)
+
+    def _za_absol_move(self, dirs, angle):
+        """左スティックを保持する（同じ向きなら送り直さない）。"""
+        angle = float(angle) % 360.0
+        if self._za_absol["left"] is not None and abs(self._za_absol["left"] - angle) < 6.0:
+            return
+        self._za_absol["left"] = angle
+        self.ZA_MOVE_LStick(*dirs, Direction(Stick.LEFT, angle, 1.0), "RELOAD", force_direction=True)
+
+    def _za_absol_release(self):
+        if getattr(self, "ZL_state", 0) == 1:
+            self.ZA_ZL_ACTION("END")
+            self._za_absol["released_at"] = time.monotonic()
+
+    def _za_absol_glow(self, look):
+        """前ぶれの光を約0.4秒でならした値。"""
+        state, now = self._za_absol, time.monotonic()
+        weight = 1.0 - math.exp(-min(1.0, now - state["glow_at"]) / float(self.ZA_ABSOL_GLOW_SMOOTH))
+        state["glow"] += (float(look.get("burst", 0.0)) - state["glow"]) * weight
+        state["glow_at"] = now
+        return state["glow"]
+
+    def _za_absol_dodge(self, dirs, look):
+        """アブソル中心の攻撃（前ぶれの光・赤い円）から、消えるまで離れる。離れる間は狙わない（手持ちも付いてくる）。
+
+        光の間は走り、赤い円の中にいる間は転がる。
+        """
+        state, red = self._za_absol, look["red"]
+        state["dodges"] += 1
+        self._za_absol_view(None)
+        self._za_absol_release()
+        self._za_absol_move(dirs, self._za_absol_back_angle(look, self.ZA_absol_away_angle(red)))
+        self.wait(0.05)        # ZL を離したことを読ませてから Y（押したままの Y は技になる）
+        started = last_sign = time.monotonic()
+        next_roll, rolls, cleared, seen_red = started, 0, False, red is not None
+        while time.monotonic() - started < float(self.ZA_ABSOL_DODGE_MAX):
+            self.checkIfAlive()
+            self._za_absol_move(dirs, self._za_absol_back_angle(look, self.ZA_absol_away_angle(red)))
+            now = time.monotonic()
+            if (red and rolls < int(self.ZA_ABSOL_ROLLS) and now >= next_roll
+                    and (rolls == 0 or red[3] >= int(self.ZA_ABSOL_RED_FEET))):
+                self.press(Button.Y, duration=0.05, wait=0.0)
+                rolls += 1
+                next_roll = now + float(self.ZA_ABSOL_ROLL_INTERVAL)
+            self.wait(0.05)
+            frame = read_command_frame(self)
+            if frame is None:
+                break
+            look = self.ZA_absol_look(frame)
+            if not self._za_absol_fighting(look):
+                cleared = True
+                break      # 戦闘の表示が消えた（負け・演出）。外側の確認へ
+            glow = self._za_absol_glow(look)
+            if look["red"] and look["red"][0] >= int(self.ZA_ABSOL_RED_MIN):
+                red, seen_red, last_sign = look["red"], True, time.monotonic()
+                continue
+            if not seen_red and time.monotonic() - started >= float(self.ZA_ABSOL_GLOW_LIMIT):
+                cleared = True
+                break      # 空振り（円が出ない）
+            if not seen_red and glow >= float(self.ZA_ABSOL_GLOW_MIN):
+                last_sign = time.monotonic()
+            elif time.monotonic() - last_sign > float(self.ZA_ABSOL_RED_CLEAR if seen_red else self.ZA_ABSOL_GLOW_CLEAR):
+                cleared = True
+                break
+        now = time.monotonic()
+        state["red_since"] = state["left"] = None
+        state["glow"], state["glow_at"] = 0.0, now
+        state["attack_at"] = max(state["attack_at"], now - 5.0)   # 避けていた間は「技を出せない」時間に数えない
+        if not seen_red:
+            state["glow_ignore_until"] = now + float(self.ZA_ABSOL_GLOW_IGNORE)
+        state["red_count"] += int(seen_red)      # 空振りは数えない（本物の赤い円を見なくなるため）
+        ignore = seen_red and (not cleared or state["red_count"] >= int(self.ZA_ABSOL_RED_LIMIT))
+        if ignore:
+            state["red_count"], state["red_ignore_until"] = 0, now + float(self.ZA_ABSOL_RED_IGNORE)
+        self._za_trace("[ABSOL12] dodge {:.1f}s rolls={} red={} cleared={}{}".format(
+            now - started, rolls, int(seen_red), int(cleared), " -> ignore for a while" if ignore else ""))
+
+    def _za_absol_strafe(self, lean=0.0):
+        """横へ動く向き。6秒ごとに左右を替える。lean は前（正）・後ろ（負）へ傾ける度数。"""
+        state, now = self._za_absol, time.monotonic()
+        if now >= state["flip_at"]:
+            state["flip_at"] = now + 6.0
+            state["strafe"] = 180.0 if state["strafe"] == 0.0 else 0.0
+        return lean if state["strafe"] == 0.0 else 180.0 - lean
+
+    def _za_absol_aim(self, dirs, look):
+        """ロックオンできていない時: 白い体を画面の中央へ入れ、体を向けて ZL を押す。見えなければ視点を回して探す。"""
+        state, now, body = self._za_absol, time.monotonic(), look["body"]
+        if getattr(self, "ZL_state", 0) == 1:
+            if now - float(getattr(self, "_za_zl_pressed_at", 0.0)) < float(self.ZA_ABSOL_LOCK_WAIT):
+                return     # 押した直後。技の欄が出るのを待つ
+            self._za_absol_release()
+        if body is None:
+            self._za_absol_move(dirs, self._za_absol_strafe())
+            self._za_absol_view(state["side"], 1.0)
+            return
+        offset = (body[1] - 320) / 320.0
+        state["side"] = 0.0 if offset > 0 else 180.0
+        if abs(offset) > 0.45:
+            self._za_absol_view(state["side"], 0.7)
+            return
+        self._za_absol_view(None)
+        self._za_absol_move(dirs, 90.0 - offset * 60.0)   # アブソルの方へ体を向ける
+        if time.monotonic() - state["released_at"] >= float(self.ZA_ABSOL_RELEASE_GAP):
+            self.ZA_ZL_ACTION("")
+
+    def _za_absol_attack(self, dirs, look, endpicture, end2picture, cplus_mode):
+        """ロックオン中: 横へ動きながら技を出す。近いほど下がり、遠ければ近づく。"""
+        state, now = self._za_absol, time.monotonic()
+        self._za_absol_view(None)
+        height = look["body"][4] if look["body"] else 80
+        lean = -60.0 if height > 150 else -35.0 if height > 95 else 0.0
+        # メガシンカの後しばらくは近づいて攻撃する（F053 のユーザー指定と同じ35秒）。ただし、すぐ横までは行かない
+        # （2026-12-22 07:44 の1戦目: 真横で赤い円を受けて、ルカリオはほぼ無傷のまま主人公が倒れた）
+        if height < (95 if now < float(getattr(self, "_za_mega_rclick_dir3_until", 0.0)) else 50):
+            lean = 35.0
+        if look.get("danger", 0.0) >= float(self.ZA_ABSOL_DANGER_MIN):
+            lean = -45.0       # 主人公の体力がわずか: 斜め後ろへ動き続ける
+        if look.get("wall", 0.0) >= float(self.ZA_ABSOL_WALL_MIN):
+            lean = max(lean, 10.0)     # 壁を背にしている: 下がれないので、横へ動いて壁から離れる
+        self._za_absol_move(dirs, self._za_absol_strafe(lean))
+        if self.image_check("POKEMON_ZA_R_push"):
+            self.press(Button.RCLICK, 0.15, 0.1)
+            self._za_mega_rclick_dir3_until = time.monotonic() + 35.0
+            state["attack_at"] = time.monotonic()
+            self._za_trace("[ABSOL12] R push (mega evolution)")
+            self.wait(1.0)
+            return
+        attacks = self.ZA_mega_fight_super_attack_loop(
+            dirs, slots=("X", "Y"), endpicture=endpicture, end2picture=end2picture,
+            escape_dirnum=None, max_cycles=1, cplus_mode=cplus_mode)
+        if attacks:
+            state["attacks"] += attacks
+            state["attack_at"], state["red_count"] = time.monotonic(), 0
+
+    def _za_absol_wait_scene(self, dirs):
+        """戦闘の表示が無い間（メガシンカの演出など）は、入力を離して待つ。会話・選択肢・時間切れは今までの処理へ。
+
+        True=戦闘の表示が戻った / False=今までの処理に任せる。
+        """
+        state, started, black_since = self._za_absol, time.monotonic(), None
+        self._za_absol_view(None)
+        self._za_absol_release()
+        self.ZA_MOVE_LStick(*dirs, 1, "END")
+        while time.monotonic() - started < float(self.ZA_ABSOL_SCENE_LIMIT):
+            self.checkIfAlive()
+            if any(self.image_check(picture) for picture in (
+                    "POKEMON_ZA_TEXT_BLACK_COMMENT", "POKEMON_ZA_TEXT_WHITE_COMMENT",
+                    "POKEMON_ZA_1_SELECT", "POKEMON_ZA_2_SELECT", "POKEMON_ZA_3_SELECT")):
+                return False
+            frame = read_command_frame(self)
+            if frame is not None:
+                look = self.ZA_absol_look(frame)
+                if self._za_absol_fighting(look):
+                    state["attack_at"] = time.monotonic()
+                    return True
+                if not look.get("black"):
+                    black_since = None
+                elif black_since is None:
+                    black_since = time.monotonic()
+                elif time.monotonic() - black_since >= float(self.ZA_ABSOL_BLACK_LIMIT):
+                    return False
+            self.wait(0.15)
+        return False
+
+    def ZA_mega_absol_step(self, dirs, endpicture="", end2picture="", cplus_mode=0):
+        """mode 12 の戦闘中の動き。数秒ごとに外側へ戻る。True=ここで動かした / False=今までの処理に任せる。"""
+        state = getattr(self, "_za_absol", None) or self.ZA_absol_reset()
+        started, handled, look = time.monotonic(), False, None
+        if self.ZA_absol_legacy_now():
+            return False
+        if started - state["step_at"] > 2.0:     # しばらくここへ来ていない（演出・会話・今までの方式）
+            state["attack_at"] = max(state["attack_at"], started)
+        self.ZA_MOVE_SEE(action="END")      # 今までの処理が回していた視点を止める
+        state["left"] = None
+        try:
+            while time.monotonic() - started < float(self.ZA_ABSOL_STEP_SECONDS):
+                self.checkIfAlive()
+                frame = read_command_frame(self)
+                if frame is None:
+                    break
+                look = self.ZA_absol_look(frame)
+                if not self._za_absol_fighting(look):
+                    if handled:
+                        break                # 外側の確認（会話・終わりの絵）を先にしてから、次の周で待つ
+                    return self._za_absol_wait_scene(dirs)
+                handled, now = True, time.monotonic()
+                state["looks"] += 1
+                state["locked"] += int(look["panel"])
+                state["seen"] += int(look["body"] is not None)
+                red = look["red"] if (look["red"] and look["red"][0] >= int(self.ZA_ABSOL_RED_MIN)
+                                      and now >= state["red_ignore_until"]) else None
+                if red is None:
+                    state["red_since"] = None
+                elif state["red_since"] is None:
+                    state["red_since"] = now
+                elif now - state["red_since"] >= float(self.ZA_ABSOL_RED_CONFIRM):
+                    self._za_absol_dodge(dirs, look)
+                    continue
+                near = look["body"] is not None and look["body"][4] >= 150
+                if (self._za_absol_glow(look) >= float(self.ZA_ABSOL_GLOW_NEAR_MIN if near else self.ZA_ABSOL_GLOW_MIN)
+                        and now >= state["glow_ignore_until"]):
+                    self._za_trace("[ABSOL12] pink glow {:.2f} -> run away".format(state["glow"]))
+                    self._za_absol_dodge(dirs, look)
+                    continue
+                if now - state["attack_at"] > float(self.ZA_ABSOL_NO_ATTACK_LIMIT):
+                    # 見つからない・見えるのにロックオンできない・技の欄の見間違い、のどれでも止まり続けない
+                    state["legacy_until"] = state["attack_at"] = now + float(self.ZA_ABSOL_LEGACY_SECONDS)
+                    self._za_trace("[ABSOL12] no attack for {:.0f}s (panel={} body={} ZL={}) -> old mode for {:.0f}s".format(
+                        float(self.ZA_ABSOL_NO_ATTACK_LIMIT), int(look["panel"]), int(look["body"] is not None),
+                        int(getattr(self, "ZL_state", 0)), float(self.ZA_ABSOL_LEGACY_SECONDS)))
+                    return False
+                if look["panel"]:
+                    state["panel_at"] = now
+                # C+ が活性化している間は技の欄の見た目が変わるので、欄が読めなくてもロックオン中とみる
+                locked = getattr(self, "ZL_state", 0) == 1 and (
+                    now - state["panel_at"] < float(self.ZA_ABSOL_PANEL_HOLD)
+                    or now < float(getattr(self, "_za_mega_fight_cplus_until", 0.0)))
+                if red is None and locked:
+                    self._za_absol_attack(dirs, look, endpicture, end2picture, cplus_mode)
+                elif red is None:
+                    self._za_absol_aim(dirs, look)
+                self.wait(0.03)
+        finally:
+            self._za_absol_view(None)
+            state["left"] = None
+            state["step_at"] = time.monotonic()
+        now = time.monotonic()
+        if handled and look and now >= state["log_at"] and state["looks"]:
+            state["log_at"] = now + 15.0
+            self._za_trace("[ABSOL12] locked={:.0%} seen={:.0%} attacks={} dodges={} looks={} bar={}".format(
+                state["locked"] / state["looks"], state["seen"] / state["looks"], state["attacks"],
+                state["dodges"], state["looks"], look["bar"]))
+        return handled
+
+    def ZA_mega_evolution_battle(self,usenum=1,Xaction=0,Aaction=0,Yaction=0,Baction=0,mode=0,dir1=0,dir2=0,dir3=0,dir4=0,see_r=0, escape_flag=0,target_count_threshold_arg=15,no_target_count_threshold_arg=15,endpicture="",end2picture="",lockon_rclick=1,field_resume_dir4_seconds=10.0,red_edge_y_renda_seconds=0.0,dir5=-1,field_resume_dir5_seconds=4.0,attack_unavailable_y_dodge=0,mode4_view_nudge=0,last_battle_mode=0,movemode=0,Z_Gaurd=0,Cplus_attack=0,red_edge_y_repeat=0,testmode1=0,battle_identity_picture="",mode4_yellow_hp_roll_seconds=0.0,mode4_yellow_hp_attack_wait_seconds=5.0,red_edge_roll_angle=-1.0,battle_roll_only=0,red_edge_roll_with_view=0,field_resume_attack_only_seconds=0.0,field_resume_roll_suppress_seconds=2.0,field_resume_post_attack_roll_seconds=0.0,red_edge_before_rclick=0,lockon_unchecked_a=0,choice_black_background_guard=0,lockon_unchecked_ay_loop=0,red_edge_relock_view_seconds=0.0,red_edge_relock_view_strength=1.0,fight_super_xy=0,absol_mode=0):
         # fight_super_xy=1（mode 11・アブソル戦）: X・Y は格闘の◎が見える時だけ押す。C+ の代わりに◎でも
         # 「攻撃できる」とみなす（R の押し・攻撃に入る判定も同じ）。既定は0で、ほかのモードは変わらない（F053）。
         fight_super_slots=tuple(
@@ -16102,6 +16502,8 @@ class ZA_story_Base(ImageProcPythonCommand):
                 return attack_order[0]
             return attack_order[(current_position + 1) % len(attack_order)]
 
+        if absol_mode:
+            self.ZA_absol_reset()
         # HELPは他の戦闘処理を止める優先ガードにはしない。ただし、
         # MEGAの外側ループでは毎周必ず照合して、成立時にAを1回送る。
         if mode4_view_nudge:
@@ -16118,13 +16520,15 @@ class ZA_story_Base(ImageProcPythonCommand):
                 # mode 11: ◎が見えていたら（ロックオン中で技の欄がある）外側の確認を飛ばしてすぐ攻撃する。
                 # 2026-11-28 ユーザー指摘「判定が始まるまで実際に出てから3-5秒程度たっているのが問題では？」（F053）
                 # 攻撃の回数は mode 0 と同じく数え、この周の終わりで回数による移動の方向の切り替えをする
-                fight_attacks=self.ZA_mega_fight_super_attack_loop(
+                # mode 12 の攻撃は ZA_mega_absol_step が行う。今までの方式へ任せている間だけ、ここでも攻撃する
+                fight_attacks=(0 if absol_mode and not self.ZA_absol_legacy_now()
+                               else self.ZA_mega_fight_super_attack_loop(
                     (dir1, dir2, dir3, dir4), slots=fight_super_slots,
                     endpicture=endpicture, end2picture=end2picture,
                     escape_dirnum=fight_super_escape_dirnum,
                     cplus_mode=Cp_mode,
                     max_cycles=max(
-                        0, fight_super_cap - fight_super_iteration_attacks))
+                        0, fight_super_cap - fight_super_iteration_attacks)))
                 fight_super_iteration_attacks+=fight_attacks
                 if fight_attacks:
                     no_target_count=0
@@ -16133,6 +16537,8 @@ class ZA_story_Base(ImageProcPythonCommand):
                 dir1, dir2, dir3, dir4, see_r)
             if retry_menu_step:
                 nofiled = 1
+                if absol_mode:
+                    self.ZA_absol_reset()      # 前の1戦の「見つからない」「赤い円」を次へ持ち越さない
                 self._za_mega_field_dir5_until = 0.0
                 self._za_mega_field_dir4_until = 0.0
                 if retry_menu_step == "confirmed":
@@ -16960,6 +17366,15 @@ class ZA_story_Base(ImageProcPythonCommand):
                 self.ZA_MOVE_LStick(
                     dir1,dir2,dir3,dir4,
                     field_resume_dirnum,"RELOAD")
+
+            # mode 12（アブソル戦）: 戦闘中の動きだけをここで決める。再開した直後・会話・選択肢は今までの処理（F165）。
+            # FIELD_W はこの戦闘の間ずっと当たる（録画136コマすべて）ので条件にしない。手持ちを出す十字の上は、上で今までどおり送る
+            if (absol_mode and nofiled==0 and not choice_input_guard
+                    and not field_resume_detected
+                    and self.ZA_mega_absol_step(
+                        (dir1, dir2, dir3, dir4), endpicture=endpicture,
+                        end2picture=end2picture, cplus_mode=Cp_mode)):
+                continue
 
             field_post_attack_roll_result=(
                 self.ZA_mega_field_post_attack_roll_if_needed(
@@ -23365,13 +23780,20 @@ class ZA_story_Base(ImageProcPythonCommand):
         話しかけた会話（白・緑）を「勝った後の会話」として候補を取り消した。模擬では、負けを勝ちと書いて次へ進んだ。
         A を押す前と Step の始めに見て、FIELD を見た後の会話では取り消さない。
         """
-        if not (state.get("defeat_first_box") and state.get("defeat_seen")
-                and self.image_check("POKEMON_ZA_NO_BATTLE_FIELD_HARD_CHECK")):
+        if (state.get("defeat_first_box") in (None, False, "field") or not state.get("defeat_seen")
+                or not self.image_check("POKEMON_ZA_NO_BATTLE_FIELD_HARD_CHECK")):
             return False
         cancel = getattr(self, "_ZA_story_battle_first_box_cancel", None)
-        if callable(cancel) and cancel(battle_flow_key, state):
-            return False   # COMPLETE などが FIELD と同時に出ている（勝った後）
-        state.pop("defeat_first_box", None)
+        # 勝った後の場面の切れ目などで一瞬だけ FIELD に見えることがあるので、続けて見えた時だけ確定する。
+        # 1回だけの時も True を返す（この周は A を押さない。次の周に見直す）
+        for look in range(2):
+            if callable(cancel) and cancel(battle_flow_key, state):
+                return False   # COMPLETE などが出ている（勝った後）
+            if look == 0:
+                self.wait(0.3)
+        if not self.image_check("POKEMON_ZA_NO_BATTLE_FIELD_HARD_CHECK"):
+            return True
+        state["defeat_first_box"] = "field"     # 確定。ミッション達成（COMPLETE）を見た時だけ取り消す
         message = ("[BATTLE_FIRST_BOX] {}: FIELD after the navy box without a result sign "
                    "-> defeat").format(battle_flow_key)
         print(message)
@@ -23387,8 +23809,9 @@ class ZA_story_Base(ImageProcPythonCommand):
         """紺の枠で付けた負けの候補の後、FIELD へ戻る前に勝った時の表示を見たら取り消す。取り消したら True。"""
         if not (state.get("defeat_first_box") and state.get("defeat_seen")):
             return False
-        for picture in ("POKEMON_ZA_COIN_ICON", "POKEMON_ZA_TEXT_WHITE_COMMENT",
-                        "POKEMON_ZA_MISSION_COMPLETE", "POKEMON_ZA_TEXT_GREEN_COMMENT"):
+        for picture in (("POKEMON_ZA_MISSION_COMPLETE",) if state["defeat_first_box"] == "field" else (
+                "POKEMON_ZA_COIN_ICON", "POKEMON_ZA_TEXT_WHITE_COMMENT",
+                "POKEMON_ZA_MISSION_COMPLETE", "POKEMON_ZA_TEXT_GREEN_COMMENT")):
             if not self.image_check(picture):
                 continue
             if (picture == "POKEMON_ZA_TEXT_GREEN_COMMENT"
@@ -25684,6 +26107,9 @@ class ZA_story_Base(ImageProcPythonCommand):
                     battle_flow_key, "WAIT_ENTRY",
                     "chat_marker_without_active")
                 return bkprg_ret
+            if callable(first_box_field) and first_box_field(battle_flow_key, state):
+                # 12/22 F161: 負けの候補のまま相手の前へ戻った。ここで話しかけると、その会話で候補を取り消してしまう
+                return noprg_ret
             self.pressRep(
                 Button.A, repeat=1, duration=0.15,
                 wait=0.5, interval=0.1)
@@ -38760,8 +39186,9 @@ class ZA_story_Base(ImageProcPythonCommand):
 
     def _2_story_absol_battle(self):
         # mode 11: アブソル専用（格闘の◎で X・Y）。2026-11-28 F053
+        # mode 12: 赤い円から離れ、白い体を狙ってロックオンする。2026-12-22 F165。戻す時は ZA_ABSOL_BATTLE_MODE = 11
         battle_result=self.ZA_mega_evolution_battle_mode_select(
-            mode=11,
+            mode=self.ZA_ABSOL_BATTLE_MODE,
             battle_identity_picture="POKEMON_ZA_MEGA_ABSOL_BATTLE_NAME")
         if battle_result == "BATTLE_IDENTITY_MISMATCH":
             self._2_story_absol_battle_confirmed=False
