@@ -4,8 +4,7 @@ __pycache__/
 
 # エディター・Claude Code の個人用ファイル
 .vscode/
-.claude/settings.local.json
-.claude/*.bak*
+.claude/
 
 # バックアップ・一時ファイル
 *.bak
