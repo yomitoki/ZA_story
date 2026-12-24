@@ -1,0 +1,31 @@
+# Python のキャッシュ
+__pycache__/
+*.pyc
+
+# エディター・Claude Code の個人用ファイル
+.vscode/
+.claude/settings.local.json
+.claude/*.bak*
+
+# バックアップ・一時ファイル
+*.bak
+*.bak-*
+*.tmp
+*.tmp.*
+
+# 実行時に書き換わる個人設定・同期状態（合言葉やプロフィール名を含む）
+/common_options.json
+/error_records.json
+/gift_loop_settings.json
+/leveling_support.json
+/sync/
+
+# エラー時の記録・調査用の画像
+/error_records/
+/gift_loop_last_error.txt
+/lab_places_*.jpg
+
+# 手元だけのテスト版・作業メモ
+/ZA_Story_test_*.py
+/mm_track.py
+/HANDOFF_*.md
