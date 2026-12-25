@@ -7123,67 +7123,75 @@ class ZA_story_Base(ImageProcPythonCommand):
         count= 0
         waitflg=0
         waitstart = time.perf_counter() 
+        zone_row = self.ZA_infi_zone_row()
         if self.image_check("POKEMON_ZA_EYE_CHECK_HIGH"):
             return movestep
-        elif self.ZONELIST[self.targetzone][5 + movestep][3] and self.image_check("POKEMON_ZA_EYE_CHECK"):
+        elif zone_row[5 + movestep][3] and self.image_check("POKEMON_ZA_EYE_CHECK"):
             return movestep
-        if self.ZONELIST[self.targetzone][5 + movestep][0]:
+        if zone_row[5 + movestep][0]:
             
-            self.hold(Direction(Stick.LEFT, self.ZONELIST[self.targetzone][5 + movestep][1]))
+            self.hold(Direction(Stick.LEFT, zone_row[5 + movestep][1]))
             self.wait(self.SLEEPLIST[5][2])
-            self.press(Button.B, wait=0.0)
+            # 2人目への道は B を押さずに歩く。ダッシュは始まらないことがあり、進む長さがそろわない（F217）
+            second_way = zone_row is not self.ZONELIST[self.targetzone]
+            if not second_way:
+                self.press(Button.B, wait=0.0)
             while True:
 
+                if second_way and self.image_check("POKEMON_ZA_MORNING"):
+                    # 1つの移動が長いので、下の A で朝の画面を閉じる前に気付いて止まる
+                    self.holdEnd(Direction(Stick.LEFT, zone_row[5 + movestep][1]))
+                    return movestep
                 if count % 30 == 0:
                     self.ZA_ZL_ACTION(lockonflg=lockonflg)
                 if self.ZL_state == 1:
                     self.press(Button.A, wait=0.0)
                     if (self.no_Cplus==0 and self.ZA_infi_attack_ready()):
-                        self.holdEnd(Direction(Stick.LEFT, self.ZONELIST[self.targetzone][5 + movestep][1]))
+                        self.holdEnd(Direction(Stick.LEFT, zone_row[5 + movestep][1]))
                         return movestep
                 
                 if self.image_check("POKEMON_ZA_ESCAPE"):
-                    self.holdEnd(Direction(Stick.LEFT, self.ZONELIST[self.targetzone][5 + movestep][1]))
+                    self.holdEnd(Direction(Stick.LEFT, zone_row[5 + movestep][1]))
                     return movestep
 
                 end = time.perf_counter()
                 elapsed = end - start
                 waitelapsed = end - waitstart
-                if waitflg == 1 and waitelapsed > self.ZONELIST[self.targetzone][5 + movestep][4] :
-                    self.holdEnd(Direction(Stick.LEFT, self.ZONELIST[self.targetzone][5 + movestep][1]))
+                if waitflg == 1 and waitelapsed > zone_row[5 + movestep][4] :
+                    self.holdEnd(Direction(Stick.LEFT, zone_row[5 + movestep][1]))
                     
-                    if (movestep + 1 ) < self.ZONELIST[self.targetzone][3]:
+                    if (movestep + 1 ) < zone_row[3]:
                         return (movestep + 1)
                     else:
                         return movestep
-                elif elapsed > self.ZONELIST[self.targetzone][5 + movestep][2]\
+                elif elapsed > zone_row[5 + movestep][2]\
                     or (self.image_check("POKEMON_ZA_ESCAPE") and self.battle_current_state == "BATTLE_MOVE"): 
-                    self.holdEnd(Direction(Stick.LEFT, self.ZONELIST[self.targetzone][5 + movestep][1]))
+                    self.holdEnd(Direction(Stick.LEFT, zone_row[5 + movestep][1]))
                     
-                    if (movestep + 1 ) < self.ZONELIST[self.targetzone][3]:
+                    if (movestep + 1 ) < zone_row[3]:
                         return (movestep + 1)
                     else:
                         return movestep
                 elif self.image_check("POKEMON_ZA_EYE_CHECK_HIGH"):
-                    self.holdEnd(Direction(Stick.LEFT, self.ZONELIST[self.targetzone][5 + movestep][1]))
+                    self.holdEnd(Direction(Stick.LEFT, zone_row[5 + movestep][1]))
                     
-                    if (movestep + 1 ) < self.ZONELIST[self.targetzone][3]:
+                    if (movestep + 1 ) < zone_row[3]:
                         return (movestep + 1)
                     else:
                         return movestep
-                elif self.ZONELIST[self.targetzone][5 + movestep][3] and self.image_check("POKEMON_ZA_EYE_CHECK"):
+                elif zone_row[5 + movestep][3] and self.image_check("POKEMON_ZA_EYE_CHECK"):
                     #ぎりぎりで止まると戦闘開始に行かないため遅延
                     waitstart = time.perf_counter() 
-                    self.wait(self.ZONELIST[self.targetzone][5 + movestep][4])
+                    self.wait(zone_row[5 + movestep][4])
                     waitflg=1
-                    self.holdEnd(Direction(Stick.LEFT, self.ZONELIST[self.targetzone][5 + movestep][1]))
+                    self.holdEnd(Direction(Stick.LEFT, zone_row[5 + movestep][1]))
                     
-                    if (movestep + 1 ) < self.ZONELIST[self.targetzone][3]:
+                    if (movestep + 1 ) < zone_row[3]:
                         return (movestep + 1)
                     else:
                         return movestep
                 count +=1
-        self.holdEnd(Direction(Stick.LEFT, self.ZONELIST[self.targetzone][5 + movestep][1]))          
+        self.holdEnd(Direction(Stick.LEFT, zone_row[5 + movestep][1]))          
         return movestep
 
     def ZA_MOVE_SEE2(self,action1 = "RELOAD",action2 = "RELOAD",in_see_r1=0.0,in_see_r2=0.0,dirnum=1,action = "RELOAD"):
@@ -7929,6 +7937,12 @@ class ZA_story_Base(ImageProcPythonCommand):
         trace = getattr(self, "_za_trace", None)
         if callable(trace):
             trace(message)
+        if result in ("win", "defeat"):
+            # 同じ戦闘で続けて負けた数（_ZA_story_party_keep_lead が先頭を替える目安に使う）。勝ったら数え直す
+            defeats = getattr(self, "_za_party_lead_defeats", None)
+            if not isinstance(defeats, dict):
+                defeats = self._za_party_lead_defeats = {}
+            defeats[key] = defeats.get(key, 0) + 1 if result == "defeat" else 0
         if result == "win":
             # この回（Commands の開始から）で勝った戦闘。ResetDebug の「ゲームを戻してよいか」に使う
             wins = getattr(self, "_za_battle_wins", None)
@@ -23477,8 +23491,12 @@ class ZA_story_Base(ImageProcPythonCommand):
     # 12/15 F153: TOWER_72（でっけえホルビー・ノーマル）は6番（ヘラクロス・格闘の技が効く）を先頭にする。主画面は戦闘の始めに
     # 選ばれていた2番（ヤヤコマ Lv9）を先頭と覚え、次のポケモンを出しても6回続けて負けた（12/15 02:38〜03:24、手持ちは全員 Lv9 前後）。
     # 副画面は同じ並びの手持ちで6番を先頭にして43秒で勝った（12/14 23:28）
-    ZA_PARTY_LEAD_FIXED = {"6_STORY_YUKARI_15": 0, "2_STORY_TOWER_72": 5,
+    # 12/25: LAST_24（メガハガネール・メガカメックスのタッグ戦）は1番を先頭にする。直前の戦いの後に選ばれていた5番（ヘラクロス）を
+    # 先頭と覚え、毎回そこへ戻して15回続けて負けた。先頭ごとの記録は 1番 2勝0敗・2番 1勝3敗・5番 0勝15敗
+    ZA_PARTY_LEAD_FIXED = {"6_STORY_YUKARI_15": 0, "2_STORY_TOWER_72": 5, "8_STORY_STORY_LAST_24": 0,
                            **{key: 0 for key in ZA_YUKARI_SEND_LEFT_KEYS}}
+    # 12/25: 覚えた先頭のままこの回数続けて負けたら、次の同じ回数は1番を先頭にする（その後は交互）。決めてある戦闘は替えない
+    ZA_PARTY_LEAD_SWITCH_DEFEATS = 3
 
     def _ZA_story_party_selected_slot(self, frame=None):
         """手持ちの欄で選ばれている枠（0〜5）。読めない時（交代の画面など枠が並ばない時）は None。"""
@@ -23568,6 +23586,10 @@ class ZA_story_Base(ImageProcPythonCommand):
                 trace(message)
             return slot
         lead = leads[key]
+        if fixed is None and lead != 0:
+            defeats = (getattr(self, "_za_party_lead_defeats", None) or {}).get(key, 0)
+            if (defeats // int(self.ZA_PARTY_LEAD_SWITCH_DEFEATS)) % 2 == 1:
+                lead = 0
         for _ in range(3):
             if slot == lead:
                 return slot
@@ -31008,6 +31030,8 @@ class ZA_story_Base(ImageProcPythonCommand):
         downer_side_name = "_za_markerdir_downer_side_" + marker
         downer_angle_name = "_za_markerdir_downer_angle_" + marker
         marker_seen_name = "_za_markerdir_marker_seen_" + marker
+        # 下の帯で最後に見えた側（Step, 視点を回す角度）。手持ちの欄の後ろに隠れた時に使う（2026-12-24 F218）
+        downer_lost_name = "_za_markerdir_downer_lost_" + marker
         # 呼出元が「この1セットで一度でも見えたか」を判定できるようにし、
         # 単なる中央化失敗と完全未検知を区別する。
         setattr(self, marker_seen_name, False)
@@ -31274,6 +31298,7 @@ class ZA_story_Base(ImageProcPythonCommand):
                 and getattr(self, l_state_name, ("none",)) != step_key)
             setattr(self, l_state_name, step_key)
             if press_l_first:
+                setattr(self, downer_lost_name, None)
                 self.pressRep(
                     Button.L, repeat=1, duration=0.15,
                     wait=float(getattr(self, "ZA_MARKERDIR_L_WAIT", 0.5)),
@@ -31320,6 +31345,7 @@ class ZA_story_Base(ImageProcPythonCommand):
             band_tries = {}
             band_limit = int(getattr(
                 self, "ZA_MARKERDIR_BAND_VERTICAL_LIMIT", 3))
+            unseen_count = 0
             for alignment_index in range(alignment_attempts):
                 movement_stick = Stick.RIGHT
                 scan_move_this_iteration = False
@@ -31376,6 +31402,20 @@ class ZA_story_Base(ImageProcPythonCommand):
                                 band_tries[band], band_limit))
                         print("[MARKER_SEARCH] " + message)
                         trace(message)
+
+                # 下の帯の EVENT は、手持ちの欄の後ろに入ると見えなくなる。視点が下の限界だと「下へ」をくり返しても
+                # 出てこない（12/24 SHIRO_65 で約60秒）。見えていた側を覚えておき、見えない間はその側へ回す（F218）。
+                if type == "EVENT" and detail and detail.get("matched"):
+                    unseen_count = 0
+                    if (not downer_detected
+                            and marker_vertical_band(detail) == "downer"):
+                        setattr(self, downer_lost_name, (
+                            current_story_step_key(),
+                            180 if detail["position"][0] < 650 else 0))
+                    else:
+                        setattr(self, downer_lost_name, None)
+                else:
+                    unseen_count += 1
 
                 if is_detected_in(center, detail):
                     setattr(self, last_movement_name, None)
@@ -31467,7 +31507,17 @@ class ZA_story_Base(ImageProcPythonCommand):
                         swept_this_call = True
                         if sweep_view_for_marker(variants):
                             continue
-                    if (type == "EVENT"
+                    downer_lost = getattr(self, downer_lost_name, None)
+                    if (type == "EVENT" and downer_lost is not None
+                            and not delayed_event_search
+                            and not stop_after_first_scan_move
+                            and downer_lost[0] == current_story_step_key()
+                            and (not marker_seen_this_call or unseen_count > 2)):
+                        movement = (downer_lost[1], 1.0, 0.06)
+                        if unseen_count in (1, 3):
+                            trace("markerdir EVENT: hidden in the downer band -> turn {}".format(
+                                "left" if downer_lost[1] == 180 else "right"))
+                    elif (type == "EVENT"
                             and (delayed_event_search
                                  or not marker_seen_this_call)):
                         # 通常は従来どおり右スティックの視点移動を切り替える。
@@ -32173,6 +32223,9 @@ class ZA_story_Base(ImageProcPythonCommand):
         self.battle_current_state = "BATTLE_START"
         self.quasar_current_state = "QUASAR_START"
         self.chicketmaxflag = 0
+        # 夜の地図に出るバトルゾーンは、ストーリー中は1つ、クリア後は3つ。時間を変えないと1人目が
+        # 出直さないので、3つを一通り回ってからベンチへ戻る（ストーリーから続けて来ると1のまま残る。F217）
+        self.battle_zone_loop_num = 3
         print(
             "[ZA_COMMAND_MODE] ZA_battle_infi_main standalone start: "
             "state={} ticket={}".format(
@@ -43568,6 +43621,8 @@ class ZA_story_Base(ImageProcPythonCommand):
                 self.ZA_ZL_ACTION("")
                 for i in range(1,5):
                     self.ZA_battle_Cp_loop(Xaction=1,Aaction=0,Yaction=0,Baction=0)
+                self._za_shiro_43_fired_at = time.monotonic()
+                self._za_shiro_43_refire = 0
                 return "4_STORY_SHIRO_44"
             else:   
                 self.etc_sendCommand("Lbutton_left")
@@ -43578,8 +43633,39 @@ class ZA_story_Base(ImageProcPythonCommand):
         if self.image_check("POKEMON_ZA_TEXT_WHITE_COMMENT"):
             if self.ZA_renda_button(rendabutton="B",endpicture="POKEMON_ZA_NO_BATTLE_FIELD_HARD_CHECK",sub_button="A",sub_picture="POKEMON_ZA_TEXT_BLACK_COMMENT",sub2_button="A",sub2_picture="POKEMON_ZA_2_SELECT",sub3_button="A",sub3_picture="POKEMON_ZA_3_SELECT",sleeptime=0.3,timeout_seconds=600.0): #FIELDから変更
                 return "4_STORY_SHIRO_44_1"
+        self._4_story_shiro_44_fire_again()
         return "4_STORY_SHIRO_44"
     
+    # 12/24 F220: SHIRO_43（噴水を「れいとうビーム」で凍らせる）は、ZL を押し直した直後の一瞬に X を押すため、技の一覧が出きる前に
+    # 当たると技が出ない（主画面 16:35・16:38・16:41 は4回とも出ず、約90秒待ってリセットからやり直した。クリア回でも1回あった）。
+    # 技が出た時は約4秒で会話が始まるので、8秒たっても始まらなければ、ZL を押したまま待ってから X を押して撃ち直す。
+    ZA_SHIRO_44_REFIRE_AFTER = 8.0   # 撃ってから会話を待つ秒
+    ZA_SHIRO_44_REFIRE_MAX = 3       # これを超えたら、今までどおり時間切れで 43 へ戻す
+    ZA_SHIRO_44_ZL_HOLD = 0.8        # 技の一覧が出きるまで ZL を押しておく秒（実測 約0.3秒）
+
+    def _4_story_shiro_44_fire_again(self):
+        """SHIRO_43 で撃ったのに会話が始まらない時だけ、その場で撃ち直す。撃ち直したら True。"""
+        fired_at = getattr(self, "_za_shiro_43_fired_at", None)   # 44 から始めた時は無いので、何もしない
+        count = int(getattr(self, "_za_shiro_43_refire", 0) or 0)
+        if (fired_at is None or count >= self.ZA_SHIRO_44_REFIRE_MAX
+                or time.monotonic() - fired_at < self.ZA_SHIRO_44_REFIRE_AFTER
+                or not self.image_check("POKEMON_ZA_NO_BATTLE_FIELD_HARD_CHECK")):
+            return False
+        self._za_shiro_43_refire = count + 1
+        self.ZA_ZL_ACTION("END")
+        self.wait(0.3)
+        self.ZA_ZL_ACTION("")
+        self.wait(self.ZA_SHIRO_44_ZL_HOLD)
+        self.pressRep(Button.X, repeat=2, duration=0.15, wait=0.3, interval=0.5)
+        self.ZA_ZL_ACTION("END")
+        self._za_shiro_43_fired_at = time.monotonic()
+        message = "[SHIRO_44] fire again {}/{}".format(count + 1, self.ZA_SHIRO_44_REFIRE_MAX)
+        print(message)
+        trace = getattr(self, "_za_trace", None)
+        if callable(trace):
+            trace(message)
+        return True
+
     def _4_story_shiro_44_1(self):
         # 手持5番目（x=4, y=-1）をBOX側の空き枠（x=1, y=0）へ移す。
         self.common_box_change_current_state = (
@@ -43809,7 +43895,10 @@ class ZA_story_Base(ImageProcPythonCommand):
             # 12/23 F016: 0.6 秒でも、歩いている途中（約0.4秒）で出た「A 調べる」を通り過ぎて木箱の脇の範囲の外で止まり、A に反応しない
             # 回があった（副画面 14:48。14:49 の通った回も同じ所で A が出ていた）。秒数では合わないので、A が出たらそこで止まる。
             #self.ZA_move(220, 0.6, wait=1.0, route="4_STORY_SHIRO_66")
-            self.ZA_walk_until_picture(220, 0.6, ("POKEMON_ZA_INVESTIGATE_MARKER",), wait=1.0, route="4_STORY_SHIRO_66")
+            # 12/24 F016: 歩きながら見ると、A が出てから離すまでに約0.25秒かかり、範囲の外まで歩いて3回続けて外れた（主画面 16:51〜16:53）。
+            # クリア回と同じ 0.3 秒で一度止まり、A が出ていなければ 0.1 秒ずつ寄せて、止まった所で見る。
+            #self.ZA_walk_until_picture(220, 0.6, ("POKEMON_ZA_INVESTIGATE_MARKER",), wait=1.0, route="4_STORY_SHIRO_66")
+            self.ZA_step_until_picture(220, 0.3, 0.1, 6, ("POKEMON_ZA_INVESTIGATE_MARKER",), route="4_STORY_SHIRO_66")
             self.wait(0.5)
             def _after_checked_a_1():
                 self.pressRep(Button.A, repeat=1, duration=0.15, wait=0.5, interval=0.1)
@@ -43831,7 +43920,7 @@ class ZA_story_Base(ImageProcPythonCommand):
         else:
             return "4_STORY_SHIRO_68"
     
-    ZA_SHIRO_69_DASH_SECONDS = 1.9
+    ZA_SHIRO_69_DASH_SECONDS = 1.55   # 12/24 までは 1.9（下のコメント）
 
     def _4_story_shiro_69(self):
         # A未検知中は到着位置を保持し、方向移動を再実行しない。
@@ -43841,8 +43930,13 @@ class ZA_story_Base(ImageProcPythonCommand):
             # 11/25 F016: ダッシュ（3.5 × 0.63 = 2.21 秒）では配管に沿って行き過ぎ、右の縦管の先で止まって A が出なかった
             # （3回とも）。クリア回（歩き）は一番下のハンドルの前、縦管の手前で調べている。ダッシュだけ短くする。
             #self.ZA_move(140, 3.5, wait=1.0, route="4_STORY_SHIRO_69")
-            self.ZA_move(140, 3.5, wait=1.0, route="4_STORY_SHIRO_69",
+            # 12/24 F016: SHIRO_66 で止まる所が木箱の手前にそろい、ここの 1.9 秒では「A 調べる」が出た所（ダッシュ約1.7〜1.85秒）を
+            # 通り過ぎた（主画面 17:22）。手前（ダッシュ 1.55 秒・歩き 2.5 秒）で止まり、0.15 秒ずつ寄せて、止まった所で見る。
+            #self.ZA_move(140, 3.5, wait=1.0, route="4_STORY_SHIRO_69",
+            #             dash_seconds=self.ZA_SHIRO_69_DASH_SECONDS)
+            self.ZA_move(140, 2.5, wait=1.0, route="4_STORY_SHIRO_69",
                          dash_seconds=self.ZA_SHIRO_69_DASH_SECONDS)
+            self.ZA_step_until_picture(140, 0.1, 0.15, 8, ("POKEMON_ZA_INVESTIGATE_MARKER",), route="4_STORY_SHIRO_69")
             self.wait(0.5)
             def _after_checked_a_1():
                 self.pressRep(Button.A, repeat=1, duration=0.15, wait=0.5, interval=0.1)
@@ -44591,6 +44685,55 @@ class ZA_story_Base(ImageProcPythonCommand):
             self.ZA_renda_button(rendabutton="B",endpicture="POKEMON_ZA_NO_BATTLE_FIELD_HARD_CHECK",sub_button="A",sub_picture="POKEMON_ZA_TEXT_BLACK_COMMENT",sub2_button="A",sub2_picture="POKEMON_ZA_2_SELECT",sub3_button="A",sub3_picture="POKEMON_ZA_3_SELECT",sub4_button="A",sub4_picture="POKEMON_ZA_HELP_MARKER",sleeptime=0.5,timeout_seconds=600.0)
         return "5_STORY_KARASUBA_43"
     
+    # 屋上の板（青い縁の細い渡し板）を渡る前の立ち位置（2026-12-24 F221）。右の三角コーンの先端の高さ（画面の上からの割合）で見る。
+    # 通った回は 0.707、板の左へ落ちた3回は 0.738・0.754・0.801（115° の歩きが前へ出すぎ、53° で板の左へ外れた）。
+    ZA_KARASUBA_44_CONE_MAX = 0.715
+    ZA_KARASUBA_44_BACK_STEP = 0.1
+    ZA_KARASUBA_44_BACK_MAX = 7
+
+    def _5_story_karasuba_44_cone_top(self):
+        """右の三角コーンの光る先端の高さ（0〜1）。見つからなければ None。"""
+        camera = getattr(self, "camera", None)
+        if camera is None:
+            return None
+        frame = (camera.readFreshFrame(timeout=0.75) if hasattr(camera, "readFreshFrame")
+                 else camera.readFrame())
+        if frame is None:
+            return None
+        height, width = frame.shape[:2]
+        left, right = int(width * 0.72), int(width * 0.93)
+        top, bottom = int(height * 0.58), int(height * 0.92)
+        hsv = cv2.cvtColor(frame[top:bottom, left:right], cv2.COLOR_BGR2HSV)
+        mask = cv2.inRange(hsv, (85, 110, 190), (102, 255, 255))
+        # 板の縁の細い光を消す（コーンの先端と重なって1つにつながることがある）
+        thin = max(3, height // 72)
+        mask = cv2.morphologyEx(mask, cv2.MORPH_OPEN, cv2.getStructuringElement(cv2.MORPH_RECT, (thin, thin)))
+        count, _, stats, _ = cv2.connectedComponentsWithStats(mask)
+        best = None
+        for _, y, w, h, area in stats[1:count]:
+            if (width * height * 0.00035 <= area <= width * height * 0.004
+                    and 0.5 <= w / float(h) <= 1.5 and area >= w * h * 0.5
+                    and (best is None or area > best[0])):
+                best = (area, (top + y) / float(height))
+        return None if best is None else float(best[1])
+
+    def _5_story_karasuba_44_step_back(self):
+        """板を渡る前に端へ寄りすぎていたら、115° の逆（295°）へ少しずつ戻る。コーンが見えない時は何もしない。"""
+        first = cone = self._5_story_karasuba_44_cone_top()
+        steps = 0
+        while (cone is not None and cone > self.ZA_KARASUBA_44_CONE_MAX
+                and steps < self.ZA_KARASUBA_44_BACK_MAX):
+            self.checkIfAlive()
+            self.press(Direction(Stick.LEFT, 295), duration=self.ZA_KARASUBA_44_BACK_STEP, wait=0.6)
+            steps += 1
+            cone = self._5_story_karasuba_44_cone_top()
+        message = "[KARASUBA_44] plank start cone={} -> {} back x{}".format(
+            *("none" if value is None else "{:.3f}".format(value) for value in (first, cone)), steps)
+        print(message)
+        trace = getattr(self, "_za_trace", None)
+        if callable(trace):
+            trace(message)
+
     def _5_story_karasuba_44(self):
         # A未検知中は到着位置を保持し、方向移動を再実行しない。
         if self.ZA_story_movement_a_pending('_5_story_karasuba_44'):
@@ -44610,6 +44753,7 @@ class ZA_story_Base(ImageProcPythonCommand):
                 self.ZA_move(130, 3.0, wait=2.0)
                 self.ZA_move(110, 2.0, wait=2.0)
                 self.ZA_move(115, 2.2, wait=2.0)
+                self._5_story_karasuba_44_step_back()
 
                 # 53° 2.5秒は屋根の端（煙突とコーンの横）で止まる手なので歩き。11/19 19:16 のダッシュはここで端から飛び出した
                 self.ZA_move(53, 2.5, wait=2.0)
@@ -48435,6 +48579,8 @@ class ZA_story_Base(ImageProcPythonCommand):
     # 12/24 F212: 左（180）の2本目が長いと、下の部屋の入口の西寄りを通って電源装置の横のすき間へ入り、A が装置に届かない
     # （副画面 07:56〜08:17 に続けて失敗。止まった所は装置より約0.4秒分西で、クリア回と同じ 2.8 秒だった）。
     # 秒を縮め、A の後に電源の演出（FIELD の表示が消える）が始まらなければ、少し戻って東へ寄せて押し直す。
+    # 12/25 主画面 04:02: 逆に左が足りず、赤いワープ装置の部屋の南の壁で止まった（東へ寄せるほど離れた）。
+    # 東へ寄せても入らなければ、入口（94）から1回だけやり直す。それでも反応が無い時（電源がもう入っている等）は次へ進む。
     ZA_GURI_95_WEST_SECONDS = 2.6
     ZA_GURI_95_REALIGN_EAST_SECONDS = (0.3, 0.3, 0.3)
     ZA_GURI_95_RESPONSE_SECONDS = 3.0
@@ -48478,10 +48624,12 @@ class ZA_story_Base(ImageProcPythonCommand):
                 self.pressRep(Button.A, repeat=1, duration=0.15, wait=0.0, interval=0.1)
                 # 電源がもう入っている時（区間の戻し）は反応が無いまま、決めた回数で次へ進む
                 shifts = tuple(self.ZA_GURI_95_REALIGN_EAST_SECONDS)
+                redone = getattr(self, "_za_guri95_redone", False)
+                self._za_guri95_redone = False
+                trace = getattr(self, "_za_trace", None)
                 for count, east in enumerate(shifts, 1):
                     if self._za_guri95_power_started():
                         break
-                    trace = getattr(self, "_za_trace", None)
                     if callable(trace):
                         trace("[GURI_95] power no response -> realign east {:.1f}s ({}/{})".format(
                             east, count, len(shifts)))
@@ -48489,6 +48637,13 @@ class ZA_story_Base(ImageProcPythonCommand):
                     self.ZA_move(0, east, wait=0.0, route="7_STORY_GURI_95")
                     self.ZA_move(270, 1.2, wait=0.0, route="7_STORY_GURI_95")
                     self.pressRep(Button.A, repeat=1, duration=0.15, wait=0.0, interval=0.1)
+                else:
+                    if not self._za_guri95_power_started() and not redone:
+                        self._za_guri95_redone = True
+                        if callable(trace):
+                            trace("[GURI_95] power no response after {} realigns -> redo from 7_STORY_GURI_94 (once)".format(
+                                len(shifts)))
+                        return "7_STORY_GURI_94"
                 return "7_STORY_GURI_96"
             # A確認用に追加したLも外し、ZIP内の元処理と同じ視点を保つ。
             # self.pressRep(Button.L, repeat=1, duration=0.15, wait=0.5, interval=0.1)
@@ -54179,6 +54334,43 @@ class ZA_story_Base(ImageProcPythonCommand):
         self.wait(wait)
         return found is not None
 
+    ZA_STEP_UNTIL_SETTLE = 0.2   # 止まるのを待つ秒
+    ZA_STEP_UNTIL_LOOK = 0.4     # 止まった所で印を見る秒
+
+    def ZA_step_until_picture(self, angle, first, step, steps, pictures, route=None):
+        """左スティックで angle の向きへ first 秒歩いて止まり、pictures が出ていなければ step 秒ずつ最大 steps 回寄せる。出たら True。
+
+        A が出る範囲が狭く、歩きながら見つけて止まると通り過ぎる所で使う（2026-12-24 F016 SHIRO_66）。
+        毎回止まってから見るので、照合にかかる時間で行き過ぎない。
+        """
+        # ダッシュの直後に短い歩きが続く時は、ZA_move と同じく元の待ちを入れて勢いを止めてから向きを変える
+        settle = getattr(self, "_za_dash_settle_pending", None)
+        self._za_dash_settle_pending = None
+        if settle and time.monotonic() - settle[0] < 1.0:
+            self.wait(settle[1])
+        direction = Direction(Stick.LEFT, angle)
+        found = None
+        count = 0
+        for count in range(steps + 1):
+            self.checkIfAlive()
+            self.press(direction, duration=step if count else first, wait=self.ZA_STEP_UNTIL_SETTLE)
+            deadline = time.monotonic() + self.ZA_STEP_UNTIL_LOOK
+            while True:
+                found = next((picture for picture in pictures if self.image_check(picture)), None)
+                if found is not None or time.monotonic() >= deadline:
+                    break
+                self.wait(0.05)
+            if found is not None:
+                break
+        self._za_dash_run_end_at = None   # 歩きを挟んだので、次のダッシュは B から
+        message = "[STEP_UNTIL_A] {}: {} first={}s step={}s x{}/{}".format(
+            route, "stop at " + found if found else "not seen", first, step, count, steps)
+        print(message)
+        trace = getattr(self, "_za_trace", None)
+        if callable(trace):
+            trace(message)
+        return found is not None
+
     # ダッシュで入口（ワイルドゾーンのゲート・扉）に着いて A（はいる）が見えない時に、近くを歩いて探す動き（角度, 歩きの秒数）。
     # 11/17 5時 2_STORY_MAPPING_2: ダッシュはゲートの右へ約3m・柵の約3m手前で止まった（歩きはゲートに着く）。MAPPING は同じ形の
     # Step が16か所あり、1か所ずつ秒を合わせる代わりに、着いた所から前へ寄せて左右へずらし「はいる」が出た所で止める。
@@ -55136,6 +55328,7 @@ class ZA_story_Base(ImageProcPythonCommand):
         elif self.image_check("POKEMON_ZA_NIGHT"):
             #1ループの戦闘中移動失敗カウンタの初期化
             self.inactioncount=0
+            self._za_infi_night_started_at = None  # この夜の移動時間を、次に地図を開く時から数え直す（F217）
             print("夜")
             while True:
                 if self.image_check("POKEMON_ZA_NO_BATTLE_FIELD_HARD_CHECK") or self.image_check("POKEMON_ZA_DEAD"): #FIELDから変更
@@ -55317,6 +55510,8 @@ class ZA_story_Base(ImageProcPythonCommand):
         if self.image_check("POKEMON_ZA_ESCAPE"):
             return "BATTLE_MOVE"
         elif self.image_check("POKEMON_ZA_MAP"):
+            if self.ZA_infi_night_is_short():
+                return "BATTLE_START"
             return "BATTLE_GOTO_BATTLE_ZONE1"
         elif self.image_check("POKEMON_ZA_DEAD"):
             return "BATTLE_START"
@@ -55326,6 +55521,8 @@ class ZA_story_Base(ImageProcPythonCommand):
                 return "BATTLE_MOVE"
             else:
                 self.battlecheck=0
+            if self.ZA_infi_night_is_short():
+                return "BATTLE_START"
             self.pressRep(Button.PLUS, repeat=1, duration=0.15, wait=0.3, interval=0.1)
             return "BATTLE_GOTO_BATTLE_ZONE1"
         elif not(self.image_check("POKEMON_ZA_NO_BATTLE_FIELD_HARD_CHECK")): #FIELDから変更
@@ -55572,6 +55769,10 @@ class ZA_story_Base(ImageProcPythonCommand):
                      or self.battle_step not in (0, 1))):
             reset_candidate()
             return False
+        if not allow_bench and self.ZA_infi_second_due(ahead=10.0):
+            # まもなく2人目の所へ進む。ここで前へ10秒押すと、進む時刻が遅れる（F217）
+            reset_candidate()
+            return False
         if attack_ready or self.image_check("POKEMON_ZA_ESCAPE"):
             reset_candidate()
             return False
@@ -55768,6 +55969,129 @@ class ZA_story_Base(ImageProcPythonCommand):
         self.ZA_ZL_ACTION("")
         return bool(marker_direction)
 
+    # 夜の時計は約8分で一周し、戦闘中は止まる。戦闘を除いてこの秒数を過ぎたら、
+    # 次のエリアへ行かずにベンチで夜を取り直す（F217）
+    ZA_INFI_NIGHT_MOVE_SECONDS = 240.0
+    # 2人目への道を歩き終えた後、相手に気付かれるのを待つ秒数（F217）
+    ZA_INFI_SECOND_WAIT_SECONDS = 5.0
+    # 相手に気付かれたまま、この秒数たっても戦闘にならなければ、上限を待たずに終える（F217）
+    # （クリア回では、立ち止まってから戦闘になるまで最長で約21秒）
+    ZA_INFI_NOTICED_SECONDS = 30.0
+
+    def ZA_infi_second_route(self):
+        """今のエリアの「2人目への道」を zones.jsonc から読む。無ければ None（F217）"""
+        row = self.ZONELIST[self.targetzone]
+        for extra in row[5 + row[3]:]:
+            if isinstance(extra, list) and extra[:1] == ["2人目"] and len(extra) > 3:
+                return {"began": time.perf_counter(),
+                        "start": float(extra[1]), "limit": float(extra[2]),
+                        "steps": [list(step) for step in extra[3:]],
+                        "row": None, "first_done": False, "done": False,
+                        "noticed_at": None}
+        return None
+
+    def ZA_infi_second_due(self, ahead=0.0):
+        """1人目への移動を終え、2人目の所へ進む時刻（の ahead 秒前）になったか（F217）"""
+        second = getattr(self, "_za_infi_second", None)
+        return bool(second and self.battle_step == 0
+                    and second["row"] is None and second["first_done"]
+                    and time.perf_counter() - second["began"] >= second["start"] - ahead)
+
+    def ZA_infi_zone_row(self):
+        """いま使う移動の行。2人目の所へ進んでいる間は、2人目への道を返す"""
+        second = getattr(self, "_za_infi_second", None)
+        return (second and second["row"]) or self.ZONELIST[self.targetzone]
+
+    def ZA_infi_zone_move(self, movestep, lockonflg=1):
+        """エリアの移動を1つ進める。1人目と戦闘にならないまま時刻が来たら、2人目への道へ切り替える（F217）"""
+        second = self._za_infi_second
+        if second is None:
+            return self.ZA_MOVE_ACTION(movestep,lockonflg=lockonflg)
+        if second["row"] is None:
+            row = self.ZONELIST[self.targetzone]
+            if not self.ZA_infi_second_due():
+                is_last = (movestep + 1) >= row[3]
+                movestep = self.ZA_MOVE_ACTION(movestep,lockonflg=lockonflg)
+                second["first_done"] = second["first_done"] or is_last
+                return movestep
+            print(f"[INFI_SECOND] {row[1]}: 1人目と戦闘にならないため2人目の所へ進みます "
+                  f"({time.perf_counter() - second['began']:.1f}秒)")
+            second["row"] = row[:3] + [len(second["steps"]), -1] + second["steps"]
+            movestep = 0
+        step = second["row"][5 + movestep]
+        if step[5:6] == ["L"]:
+            # 進む方へ少し倒してから L を押し、視点をその方へ向ける。以後は前（90）へ歩く
+            self.ZA_ZL_ACTION("END")
+            self.wait(0.2)
+            self.press(Direction(Stick.LEFT, step[1]), duration=0.2, wait=0.0)
+            self.pressRep(Button.L, repeat=1, duration=0.15, wait=0.5, interval=0.1)
+            step[1], step[5] = 90, ""
+        started = time.perf_counter()
+        next_step = self.ZA_MOVE_ACTION(movestep,lockonflg=lockonflg)
+        step[2] -= time.perf_counter() - started
+        if step[2] > 0.3:
+            # 目のマークなどで途中で止まった。次の移動へ進まず、残りの秒数だけ続きを歩く
+            return movestep
+        second["done"] = (movestep + 1) >= second["row"][3]
+        return next_step
+
+    def ZA_infi_nobody_comes(self):
+        """その場で数秒待ち、誰にも気付かれなければ True（F217）
+
+        「勝負をしかけられた！」の演出の約2秒は、目のマークも戦闘の表示も野外の表示も消えるので、細かく見る。
+        """
+        until = time.perf_counter() + self.ZA_INFI_SECOND_WAIT_SECONDS
+        while time.perf_counter() < until:
+            if (self.image_check("POKEMON_ZA_EYE_CHECK")
+                    or self.image_check("POKEMON_ZA_EYE_CHECK_HIGH")
+                    or not self.image_check("POKEMON_ZA_NO_BATTLE_FIELD_HARD_CHECK")
+                    or (self.no_Cplus==0 and self.ZA_infi_attack_ready())):
+                return False
+            self.wait(0.1)
+        return True
+
+    def ZA_infi_zone_is_over(self, elapsed, noticed):
+        """戦闘にならないままエリアを終えるなら、その理由を返す。まだ続けるなら空文字（F217）
+
+        noticed: 目のマークか、攻撃できる相手が見えている
+        """
+        second = self._za_infi_second
+        if second is None:
+            return "40.0秒以上経過しました。" if elapsed >= 40.0 else ""
+        now = time.perf_counter()
+        if not noticed:
+            second["noticed_at"] = None
+        elif second["noticed_at"] is None:
+            second["noticed_at"] = now
+        elif elapsed >= 40.0 and now - second["noticed_at"] >= self.ZA_INFI_NOTICED_SECONDS:
+            # 目のマークの間は立ち止まるので、2人目の所へも進めない。上限まで待たない
+            return "相手に気付かれたまま戦闘になりません。"
+        limit = second["limit"]
+        if not second["done"] and elapsed < limit:
+            return ""
+        if elapsed < limit + 10.0 and (noticed or not self.ZA_infi_nobody_comes()):
+            # 相手に気付かれている。上限を過ぎていても、10秒までは戦闘の始まりを待つ
+            return ""
+        return "2人目への道も終えました。" if second["done"] else f"{limit:.1f}秒以上経過しました。"
+
+    def ZA_infi_night_is_short(self):
+        """次のエリアを回る間に朝になりそうか。戦闘中は時計が止まるので、その時間は数えない（F217）"""
+        now = time.monotonic()
+        if getattr(self, "_za_infi_night_started_at", None) is None:
+            # ベンチで「夜」を見た後、初めて地図を開く時。ここから数える
+            self._za_infi_night_started_at = now
+            self._za_infi_night_battle_seconds = 0.0
+            self._za_infi_battle_started_at = None
+        if self._za_infi_battle_started_at is not None:
+            self._za_infi_night_battle_seconds += now - self._za_infi_battle_started_at
+            self._za_infi_battle_started_at = None
+        used = now - self._za_infi_night_started_at - self._za_infi_night_battle_seconds
+        if self.battlecount <= 0 or used < self.ZA_INFI_NIGHT_MOVE_SECONDS:
+            # ベンチの後の1エリア目へは必ず行く（1つも回らずにベンチへ戻ることをくり返さない）
+            return False
+        print(f"[INFI_NIGHT] この夜の移動が{used:.0f}秒になりました。朝になる前にベンチへ戻ります")
+        return True
+
     def ZA_battle_move_test(self,fast=0):
         self.quasar_battle_lockon=0
         count=0
@@ -55830,6 +56154,11 @@ class ZA_story_Base(ImageProcPythonCommand):
             #    self.ZL_ACTION("END")
             #    self.ZL_ACTION("")
         
+        # 門から入り直した時だけ、1人目がいない場合の2人目への道を使う（F217）
+        self._za_infi_second = (
+            self.ZA_infi_second_route()
+            if fast==0 and self.battle_step==0 else None)
+        late_start = 0.0
         while True:
             recovery_enabled = not (
                 self.image_check("POKEMON_ZA_SELECT")
@@ -56239,29 +56568,41 @@ class ZA_story_Base(ImageProcPythonCommand):
                     if not self.image_check("POKEMON_ZA_ESCAPE"):
                         self.notargetcount=0
                 
+            second = self._za_infi_second
+            if second and self.battle_step==0 and self.Rstick_state==1:
+                # 目のマークを追って視点を回した後は、決めた角度では進めない
+                if second["row"] is None:
+                    # 1人目の所: 今までどおりの動きと上限のまま続ける
+                    second = self._za_infi_second = None
+                else:
+                    # 2人目への道の途中: 向いている方へ少しだけ進んで終える
+                    second["row"][3:] = [1, -1, [True, 90, 3.0, True, 0.5]]
+                    second["done"] = False
+                    movestep = 0
+            zone_row = self.ZA_infi_zone_row()
             if self.battle_current_state=="BATTLE_MOVE" and self.image_check("POKEMON_ZA_EYE_CHECK_HIGH"):
                 Seecheckflg+=1
-                if Seecheckflg>7 or (((movestep - 1) == self.ZONELIST[self.targetzone][3]) and Seecheckflg2 == 2):
+                if Seecheckflg>7 or (((movestep - 1) == zone_row[3]) and Seecheckflg2 == 2):
                     self.ZA_MOVE_SEE()
                     #self.press(Direction(Stick.RIGHT, 90), duration=0.03, wait=0.1)
-                elif Seecheckflg>5 and (self.no_Cplus==0 and self.ZA_infi_attack_ready()) or (((movestep - 1) == self.ZONELIST[self.targetzone][3]) and (Seecheckflg2 == 1 and (self.no_Cplus==0 and self.ZA_infi_attack_ready()))):
+                elif Seecheckflg>5 and (self.no_Cplus==0 and self.ZA_infi_attack_ready()) or (((movestep - 1) == zone_row[3]) and (Seecheckflg2 == 1 and (self.no_Cplus==0 and self.ZA_infi_attack_ready()))):
                     self.ZA_MOVE_SEE("END")
                     Seecheckflg2=2
-                elif Seecheckflg>5 and ((self.no_Cplus==0 and (not self.ZA_infi_attack_ready()))) or (((movestep - 1) == self.ZONELIST[self.targetzone][3]) and Seecheckflg2 == 0 and ((self.no_Cplus==0 and (not self.ZA_infi_attack_ready())))):
+                elif Seecheckflg>5 and ((self.no_Cplus==0 and (not self.ZA_infi_attack_ready()))) or (((movestep - 1) == zone_row[3]) and Seecheckflg2 == 0 and ((self.no_Cplus==0 and (not self.ZA_infi_attack_ready())))):
                     self.ZA_MOVE_SEE()
 
-            elif self.battle_current_state=="BATTLE_MOVE" and (self.ZONELIST[self.targetzone][5 + movestep][3] and self.image_check("POKEMON_ZA_EYE_CHECK")):
+            elif self.battle_current_state=="BATTLE_MOVE" and (zone_row[5 + movestep][3] and self.image_check("POKEMON_ZA_EYE_CHECK")):
                 Seecheckflg+=1
-                if Seecheckflg>7 or (((movestep - 1) == self.ZONELIST[self.targetzone][3]) and Seecheckflg2 == 2):
+                if Seecheckflg>7 or (((movestep - 1) == zone_row[3]) and Seecheckflg2 == 2):
                     self.ZA_MOVE_SEE()
                     #self.press(Direction(Stick.RIGHT, 90), duration=0.03, wait=0.1)
-                elif Seecheckflg>5 and (self.no_Cplus==0 and self.ZA_infi_attack_ready()) or (((movestep - 1) == self.ZONELIST[self.targetzone][3]) and (Seecheckflg2 == 1 and (self.no_Cplus==0 and self.ZA_infi_attack_ready()))):
+                elif Seecheckflg>5 and (self.no_Cplus==0 and self.ZA_infi_attack_ready()) or (((movestep - 1) == zone_row[3]) and (Seecheckflg2 == 1 and (self.no_Cplus==0 and self.ZA_infi_attack_ready()))):
                     self.ZA_MOVE_SEE("END")
                     Seecheckflg2=2
-                elif Seecheckflg>5 and ((self.no_Cplus==0 and (not self.ZA_infi_attack_ready()))) or (((movestep - 1) == self.ZONELIST[self.targetzone][3]) and Seecheckflg2 == 0 and ((self.no_Cplus==0 and (not self.ZA_infi_attack_ready())))):
+                elif Seecheckflg>5 and ((self.no_Cplus==0 and (not self.ZA_infi_attack_ready()))) or (((movestep - 1) == zone_row[3]) and Seecheckflg2 == 0 and ((self.no_Cplus==0 and (not self.ZA_infi_attack_ready())))):
                     self.ZA_MOVE_SEE()
                     
-            elif self.battle_current_state=="BATTLE_MOVE" and (not (self.ZONELIST[self.targetzone][5 + movestep][3] and self.image_check("POKEMON_ZA_EYE_CHECK"))): 
+            elif self.battle_current_state=="BATTLE_MOVE" and (not (zone_row[5 + movestep][3] and self.image_check("POKEMON_ZA_EYE_CHECK"))): 
                 self.ZA_MOVE_SEE("END")
                 Seecheckflg=0
 
@@ -56337,7 +56678,11 @@ class ZA_story_Base(ImageProcPythonCommand):
                     self.ZA_DebugLog(4,"while elif ESCAPE step0",end,endbk)
                     
                     #end = time.perf_counter()    # 計測途中
-                    print(f"バトル開始時間: {end - start:.5f} 秒")
+                    print(f"バトル開始時間: {end - start:.5f} 秒" + (" (2人目)" if second and second["row"] else ""))
+                    if second and second["row"]:
+                        # 始まりが遅い分は、200秒で逃げる判定から除く（1人目は40秒以内に始まる）
+                        late_start = max(0.0, end - start - 40.0)
+                    self._za_infi_battle_started_at = time.monotonic()
                     self.battle_step=1
                     self.notargetcount=0
                     lockonflg=1
@@ -56399,7 +56744,7 @@ class ZA_story_Base(ImageProcPythonCommand):
                     end = time.perf_counter()
                     elapsed = end - start
                     #ハマった場合の逃走(ヤミラミループなど)
-                    if elapsed >= 200 and self.battle_current_state=="BATTLE_MOVE":
+                    if elapsed >= 200 + late_start and self.battle_current_state=="BATTLE_MOVE":
                         print("200.0秒以上経過しました。逃走し強制的に終了します。")
                         self.ZA_MOVE_SEE("END")
                         self.ZA_ZL_ACTION("END")
@@ -56628,17 +56973,18 @@ class ZA_story_Base(ImageProcPythonCommand):
                         
             else:
                 if self.battle_step==0 and self.battle_current_state=="BATTLE_MOVE":
-                    if count > self.ZONELIST[self.targetzone][4]:
+                    if count > zone_row[4]:
                         lockonflg=1
                     self.etc_sendCommand("Lbutton_up")
-                    if Seecheckflg==0:
-                        movestep = self.ZA_MOVE_ACTION(movestep,lockonflg=lockonflg)
+                    if Seecheckflg==0 and not (second and second["done"]):
+                        movestep = self.ZA_infi_zone_move(movestep,lockonflg=lockonflg)
                     #movestep=+1
                     end = time.perf_counter()
                     elapsed = end - start
+                    over = self.ZA_infi_zone_is_over(elapsed, Seecheckflg>0 or infi_attack_ready)
 
-                    if elapsed >= 40 and self.battle_current_state=="BATTLE_MOVE":
-                        print("40.0秒以上経過しました。強制的に終了します。")
+                    if over and self.battle_current_state=="BATTLE_MOVE":
+                        print(over + "強制的に終了します。")
                         self.battlecount=self.battlecount+1
                         self.zonemisscount[self.targetzone-1]+=1
                         self.ZA_MOVE_SEE("END")
@@ -65905,6 +66251,7 @@ class ZA_story(ZA_story_Base, metaclass=_StableZACommandNameMeta):
         self._za_dash_forced_at = 0.0
         self._za_party_lead_slots = {}
         self._za_party_lead_defeated = set()
+        self._za_party_lead_defeats = {}
         enabled = [name for name in ("A_Nocheck", "A_ScaleSearch", "A_MissSave", "ZA_SUPPLEMENTAL_AUDIT",
                                      "THRESHOLD_MINUS_005", "THRESHOLD_TO_080", "DASH_MOVE",
                                      "DASH_DEBUG", "DASH_DEBUG_HARD")
