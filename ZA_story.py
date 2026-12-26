@@ -5831,6 +5831,28 @@ class ZA_story_Base(ImageProcPythonCommand):
             "9_STORY_REWARD_WINS_CHECK": self._9_story_reward_wins_check,
             "9_STORY_PUKURIN": self._9_story_pukurin,
             "9_STORY_HOTEL_ROOF": self._9_story_hotel_roof,
+            # DLC のイベント（2026-12-25 ユーザー指定）。中身は Pokemon_Template/ZA/DlcStory.py
+            "9_STORY_DLC_BREAK": self._9_story_dlc,
+            "9_STORY_DLC_ROOF": self._9_story_dlc,
+            "9_STORY_DLC_BAKERY": self._9_story_dlc,
+            "9_STORY_DLC_DONUT": self._9_story_dlc,
+            "9_STORY_DLC_CANAL": self._9_story_dlc,
+            "9_STORY_DLC_RIFT": self._9_story_dlc,
+            "9_STORY_DLC_SABI": self._9_story_dlc,
+            "9_STORY_DLC_MANKEY": self._9_story_dlc,
+            "9_STORY_DLC_PUMPKABOO": self._9_story_dlc,
+            "9_STORY_DLC_BOX": self._9_story_dlc,
+            "9_STORY_DLC_TEAM": self._9_story_dlc,
+            "9_STORY_DLC_RAISE": self._9_story_dlc,
+            "9_STORY_DLC_EVOLVE": self._9_story_dlc,
+            "9_STORY_DLC_EARN": self._9_story_dlc,
+            "9_STORY_DLC_SURVEY": self._9_story_dlc,
+            "9_STORY_DLC_REPORT": self._9_story_dlc,
+            "9_STORY_DLC_ABSOL": self._9_story_dlc,
+            "9_STORY_DLC_HARUJIO": self._9_story_dlc,
+            "9_STORY_DLC_SURVEY2": self._9_story_dlc,
+            "9_STORY_DLC_REPORT2": self._9_story_dlc,
+            "9_STORY_DLC_MUKUHAWK": self._9_story_dlc,
             "9_STORY_END": self._9_story_end,
         }
         self._9_story_current_state="9_STORY_START_CHECK"
@@ -28113,7 +28135,7 @@ class ZA_story_Base(ImageProcPythonCommand):
     def _za_shop_module(self):
         import importlib
         from Commands.PythonCommands.Pokemon_Template.ZA import ShopSell as module
-        if getattr(module, "REVISION", 0) < 20261124:
+        if getattr(module, "REVISION", 0) < 20261226:
             module = importlib.reload(module)
         return module
 
@@ -30465,10 +30487,18 @@ class ZA_story_Base(ImageProcPythonCommand):
         # 1_STORY_OUT_HOTEL_Z_19 で入力なしのまま回り続けた（BATTLE 0.667/0.75・ヤヤコマ 0.931・ホルビー 0.959）。
         if ( ((mode==0 and (self.image_check("POKEMON_ZA_FIELD_W") or self.image_check("POKEMON_ZA_FIELD_BACK_W"))) or mode==1)
             and (self.image_check("POKEMON_ZA_MERIP_ICON_GET5") or self.image_check("POKEMON_ZA_BATTLE") or self.image_check("POKEMON_ZA_WANINOKO_ICON") or self.image_check("POKEMON_ZA_ODAIRU_ICON") or self.image_check("POKEMON_ZA_ABSOL_ICON") or self.image_check("POKEMON_ZA_DEAD")
-                 or self.image_check("POKEMON_ZA_YAYAKOMA_ICON_GET2") or self.image_check("POKEMON_ZA_HORUBII_ICON_GET3"))):
+                 or self.image_check("POKEMON_ZA_YAYAKOMA_ICON_GET2") or self.image_check("POKEMON_ZA_HORUBII_ICON_GET3")
+                 or self._za_dlc_party_seen())):
             return True
         else:
             return False
+
+    def _za_dlc_party_seen(self):
+        """DLC のイベントで手持ちを入れ替えて、並びや相手が変わっても、手持ちの欄が出ていると分かるか（2026-12-26 ユーザー指定・F235）。"""
+        if not str(getattr(self, "_9_story_current_state", "")).startswith("9_STORY_DLC_"):
+            return False
+        from Commands.PythonCommands.Pokemon_Template.ZA import DlcParty
+        return DlcParty.seen(read_command_frame(self))
         
     def ZA_no_battle_filed_check_HardGaurd(self,mode=0):
     #チェックタイミングによってバトル中が非バトル中扱いとなる可能性があるため、sleeptimeなしで連続でチェックを行ってから判断させる。
@@ -50860,6 +50890,14 @@ class ZA_story_Base(ImageProcPythonCommand):
             self._za_infi_stop("ホテルZの屋上のイベントが終わりました")
         return "9_STORY_HOTEL_ROOF"
 
+    def _9_story_dlc(self):
+        """DLC のイベントの Step。中身は Pokemon_Template/ZA/DlcStory.py（開始のたびに読み直すので、部品の直しに Reload は要らない）。"""
+        if getattr(self, "_za_dlc_story", None) is None:
+            import importlib
+            from Commands.PythonCommands.Pokemon_Template.ZA import DlcStory
+            self._za_dlc_story = importlib.reload(DlcStory).Story(self)
+        return self._za_dlc_story.run(self._9_story_current_state)
+
     ######################################################
     # ホテルZの屋上のイベント（2026-11-23 ユーザー指定）
     # 追加コンテンツの確認の後: ホテルZ → エレベーターで屋上 → イベントの会話を送る。
@@ -51521,8 +51559,8 @@ class ZA_story_Base(ImageProcPythonCommand):
     
     def _za_box_screen(self):
         import Commands.PythonCommands.Pokemon_Template.ZA.BoxScreen as box_screen
-        if not hasattr(box_screen, "ZA_BOX_ICON"):
-            # Reload で古い BoxScreen が残っている場合（za_box_ready の text 引数が無い）
+        if getattr(box_screen, "REVISION", 0) < 20261226:
+            # Reload で古い BoxScreen が残っている場合（za_box_ready の見分け方が古い）
             import importlib
             box_screen = importlib.reload(box_screen)
         return box_screen
@@ -57304,6 +57342,7 @@ class ZA_story_Base(ImageProcPythonCommand):
         self._za_after14_roof_done = False
         self._za_roof_step = None
         self._za_pukurin_step = None
+        self._za_dlc_story = None               # DLC の Step の部品（開始のたびに読み直す）
         try:
             import importlib
             from Commands.PythonCommands.Pokemon_Template.ZA import InfiMode
