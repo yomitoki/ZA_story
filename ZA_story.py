@@ -150,7 +150,29 @@ class ZA_story_Base(ImageProcPythonCommand):
         from Commands.PythonCommands.Pokemon_Template.ZA import InfiMode
         return importlib.reload(InfiMode).build_panel(parent, host, os.path.dirname(os.path.abspath(__file__)))
 
+    # 2026-12-27 F249 ユーザー指定: ネジ集めだけのモード（ストーリーの途中でも使える。手持ちの絵は見ない）。このタブで開始すると、
+    # ストーリーは進めずに、カラフルなネジ100か所を回って確かめる。部品を直した時に PokeCon の再起動が要らないよう、開く時に読み直す
+    # （もう片方の画面でネジ集めの実行中は、動いている部品を入れ替えない）。部品を読めない時も、ほかのタブは使えるようにする
+    @staticmethod
+    def _build_screw_tab(parent, host):
+        import importlib
+        try:
+            from Commands.PythonCommands.Pokemon_Template.ZA import MapWalk, ScrewMode, ScrewRoutes, ScrewViews
+            for module in () if ScrewMode.RUNNING else (MapWalk, ScrewViews, ScrewRoutes, ScrewMode):
+                importlib.reload(module)
+            return ScrewMode.build_panel(parent, host)
+        except Exception as error:
+            from tkinter import ttk
+            panel, text = ttk.Frame(parent), "ネジ集めの部品を読めません: {}".format(error)
+            ttk.Label(panel, text=text, wraplength=640, justify="left").pack(anchor="w", padx=5, pady=5)
+
+            def prepare_start():
+                raise ValueError(text)
+            panel.prepare_start = prepare_start
+            return panel
+
     LEVEL_SUPPORT_HELPER = False
+    SCREW_MODE = False
     _za_ls = None
 
     COMMAND_RUN_MODES = (
@@ -162,6 +184,9 @@ class ZA_story_Base(ImageProcPythonCommand):
         {"key": "level_helper", "label": "レベリング補助機",
          "builder": _build_level_helper_tab,
          "companion": True},   # 2026-11-23: 副画面の開始の画面でも「実行内容」として選べる
+        {"key": "screws", "label": "ネジ集めだけ",
+         "builder": _build_screw_tab,
+         "companion": True, "companion_panel": True},
         {"key": "infi_mode", "label": "ZA_infi のモード",
          "builder": _build_infi_mode_tab},
         {"key": "common_options", "label": "共通の設定",
@@ -314,6 +339,12 @@ class ZA_story_Base(ImageProcPythonCommand):
         print("[レベリングサポート] 依頼ファイルで補助機として開始します")
         return True
 
+    def ZA_screw_main(self):
+        """「ネジ集めだけ」タブ: カラフルなネジを回って、100か所の結果の一覧を残す（F249）。"""
+        from Commands.PythonCommands.Pokemon_Template.ZA import ScrewMode
+        ScrewMode.run(self, self._za_screw_settings or {})
+        self.finish()
+
     def ZA_level_support_helper_main(self):
         """「レベリング補助機」タブ: ZA_infi を回し、ベンチで時間を変えた後に主機の依頼を見る。"""
         self._za_ls_close()
@@ -362,8 +393,10 @@ class ZA_story_Base(ImageProcPythonCommand):
         """Start欄で選ばれたタブを反映する。key=None は通常のStory。"""
         self.GIFT_LOOP_MODE = key == "gift_loop"
         self.LEVEL_SUPPORT_HELPER = key == "level_helper"
-        if self.LEVEL_SUPPORT_HELPER:
-            # 補助機は ZA_infi を回すだけなので、ストーリーの確認用の切替を持ち込まない（2026-11-23）
+        self.SCREW_MODE = key == "screws"
+        self._za_screw_settings = settings if self.SCREW_MODE else None
+        if self.LEVEL_SUPPORT_HELPER or self.SCREW_MODE:
+            # 補助機は ZA_infi を回すだけなので、ストーリーの確認用の切替を持ち込まない（2026-11-23。ネジ集めも同じ）
             self.ResetDebug = self.BATTLE_DEBUG = self.Debug_A_Check = False
             self.DASH_DEBUG = self.DASH_DEBUG_HARD = False
         self._za_gift_loop_settings = settings if self.GIFT_LOOP_MODE else None
@@ -5853,6 +5886,20 @@ class ZA_story_Base(ImageProcPythonCommand):
             "9_STORY_DLC_SURVEY2": self._9_story_dlc,
             "9_STORY_DLC_REPORT2": self._9_story_dlc,
             "9_STORY_DLC_MUKUHAWK": self._9_story_dlc,
+            "9_STORY_DLC_MUSEUM": self._9_story_dlc,
+            "9_STORY_DLC_NOISE": self._9_story_dlc,
+            "9_STORY_DLC_FILE3": self._9_story_dlc,
+            "9_STORY_DLC_SURVEY3": self._9_story_dlc,
+            "9_STORY_DLC_SHARITATSU": self._9_story_dlc,
+            "9_STORY_DLC_PYUL": self._9_story_dlc,
+            "9_STORY_DLC_FILE4": self._9_story_dlc,
+            "9_STORY_DLC_SURVEY4": self._9_story_dlc,
+            "9_STORY_DLC_NYAONIKUSU": self._9_story_dlc,
+            "9_STORY_DLC_FILE5": self._9_story_dlc,
+            "9_STORY_DLC_SURVEY5": self._9_story_dlc,
+            "9_STORY_DLC_HEATRAN": self._9_story_dlc,
+            "9_STORY_DLC_FILE6": self._9_story_dlc,
+            "9_STORY_DLC_SURVEY6": self._9_story_dlc,
             "9_STORY_END": self._9_story_end,
         }
         self._9_story_current_state="9_STORY_START_CHECK"
@@ -41482,9 +41529,12 @@ class ZA_story_Base(ImageProcPythonCommand):
                 self.pressRep(Button.A, repeat=1, duration=0.15, wait=0.5, interval=0.1)
                 self.wait(1.0)
                 return "3_STORY_CANARI_24"
+            # 〇×クイズ（CANARI_23・25・27）の範囲で出る A は「決定」。見本に無い言葉だったため、A_Nocheck が OFF だと
+            # A を押さずにゲームを戻し続けた（2026-12-28 F256 サブPC）。まわりに人が多いので、登録済みの A なら
+            # どれでも通す DOOR_A ではなく、「決定」の見本（ActionPrompts の decide_ja）だけで確かめる。
             # 後続の移動に使う視点を保ち、A待ちでもLを送らない。
             return self.ZA_story_checked_movement_action(
-                '_3_story_canari_23', ('POKEMON_ZA_DOOR_A',),
+                '_3_story_canari_23', ('ZA_ACTION_PROMPT_DECIDE_JA',),
                 _after_checked_a_1, '3_STORY_CANARI_23', allow_recenter=False)
         return "3_STORY_CANARI_23"
     
@@ -41507,12 +41557,14 @@ class ZA_story_Base(ImageProcPythonCommand):
                 self.wait(1.0)
                 return "3_STORY_CANARI_26"
             return self.ZA_story_checked_movement_action(
-                '_3_story_canari_25', ('POKEMON_ZA_DOOR_A',),
+                '_3_story_canari_25', ('ZA_ACTION_PROMPT_DECIDE_JA',),
                 _after_checked_a_1, '3_STORY_CANARI_25', allow_recenter=False)
         return "3_STORY_CANARI_25"
     
     def _3_story_canari_26(self):
-        if self.ZA_renda_button(rendabutton="B",endpicture="POKEMON_ZA_NO_BATTLE_FIELD_HARD_CHECK",sub_button="A",sub_picture="POKEMON_ZA_TEXT_BLACK_COMMENT",sub2_button="A",sub2_picture="POKEMON_ZA_2_SELECT",sub3_button="A",sub3_picture="POKEMON_ZA_3_SELECT",sub4_button="A",sub4_picture="POKEMON_ZA_HELP_MARKER",sleeptime=0.5,timeout_seconds=600.0): #FIELDから変更
+        # 決定の A が届かなかった時や、会話の窓が遅れて出た時に、フィールドの画面を「会話が済んだ」と取り違えて
+        # 次の問題へ進まないよう、会話を見てから終わりとする（24・30 と同じ。28 も同じ。2026-12-28 F256）。
+        if self.ZA_renda_button(rendabutton="B",endpicture="POKEMON_ZA_NO_BATTLE_FIELD_HARD_CHECK",sub_button="A",sub_picture="POKEMON_ZA_TEXT_BLACK_COMMENT",sub2_button="A",sub2_picture="POKEMON_ZA_2_SELECT",sub3_button="A",sub3_picture="POKEMON_ZA_3_SELECT",sub4_button="A",sub4_picture="POKEMON_ZA_HELP_MARKER",sleeptime=0.5,timeout_seconds=600.0,require_entry_picture=True): #FIELDから変更
             return "3_STORY_CANARI_27"
 
         return "3_STORY_CANARI_26"
@@ -41530,12 +41582,12 @@ class ZA_story_Base(ImageProcPythonCommand):
                 self.wait(1.0)
                 return "3_STORY_CANARI_28"
             return self.ZA_story_checked_movement_action(
-                '_3_story_canari_27', ('POKEMON_ZA_DOOR_A',),
+                '_3_story_canari_27', ('ZA_ACTION_PROMPT_DECIDE_JA',),
                 _after_checked_a_1, '3_STORY_CANARI_27', allow_recenter=False)
         return "3_STORY_CANARI_27"
     
     def _3_story_canari_28(self):
-        if self.ZA_renda_button(rendabutton="B",endpicture="POKEMON_ZA_NO_BATTLE_FIELD_HARD_CHECK",sub_button="A",sub_picture="POKEMON_ZA_TEXT_BLACK_COMMENT",sub2_button="A",sub2_picture="POKEMON_ZA_2_SELECT",sub3_button="A",sub3_picture="POKEMON_ZA_3_SELECT",sub4_button="A",sub4_picture="POKEMON_ZA_HELP_MARKER",sleeptime=0.5,timeout_seconds=600.0): #FIELDから変更
+        if self.ZA_renda_button(rendabutton="B",endpicture="POKEMON_ZA_NO_BATTLE_FIELD_HARD_CHECK",sub_button="A",sub_picture="POKEMON_ZA_TEXT_BLACK_COMMENT",sub2_button="A",sub2_picture="POKEMON_ZA_2_SELECT",sub3_button="A",sub3_picture="POKEMON_ZA_3_SELECT",sub4_button="A",sub4_picture="POKEMON_ZA_HELP_MARKER",sleeptime=0.5,timeout_seconds=600.0,require_entry_picture=True): #FIELDから変更
             return "3_STORY_CANARI_29"
         return "3_STORY_CANARI_28"
     
@@ -65770,7 +65822,7 @@ class ZA_story(ZA_story_Base, metaclass=_StableZACommandNameMeta):
     version_patch = 0
     
     ZA_infimode=0
-    NAME = 'ZA_story_v0.5.0'
+    NAME = 'ZA_story_v0.6.0'
     #if ZA_infimode==1:
         #ZA_infi_custom_name = "_ZA_infi_custom_name"
     #    NAME = f'ZA_story_v1.0.0_ZA_infi_custom_name'
@@ -66366,6 +66418,8 @@ class ZA_story(ZA_story_Base, metaclass=_StableZACommandNameMeta):
                 self.ZA_gift_loop_main()
             elif bool(getattr(self, "LEVEL_SUPPORT_HELPER", False)):
                 self.ZA_level_support_helper_main()
+            elif bool(getattr(self, "SCREW_MODE", False)):
+                self.ZA_screw_main()
             elif getattr(self, "ZA_infimode", 0)==1:
                 self.ZA_battle_infi_main()
             else:
