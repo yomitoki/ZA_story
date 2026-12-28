@@ -345,6 +345,29 @@ class ZA_story_Base(ImageProcPythonCommand):
         ScrewMode.run(self, self._za_screw_settings or {})
         self.finish()
 
+    # 2026-12-28 F263 ユーザー了承: ストーリーの3つの時期に、カラフルなネジを集めて、カナリィぬいと交換する（時期・数・順番は
+    # Pokemon_Template/ZA/ScrewStory.py）。集めきれない・交換できない時も、できた分だけで次の Step へ進む。1回の実行で、時期ごとに1回だけ。
+    # Step の名前の LOOP は、長くかかる Step の印（通しの見張り story_watch.py が、止まったとみない）
+    def ZA_story_screws(self, when):
+        """時期 when（main5・restaurant・dlc）のネジ集めと交換。レストランのループの回数（あかの段階で変わる）を返す。"""
+        import importlib
+        self._za_screws_done.add(when)
+        try:
+            from Commands.PythonCommands.Pokemon_Template.ZA import MapWalk, ScrewMode, ScrewRoutes, ScrewStory, ScrewTrade, ScrewViews
+            for module in () if ScrewMode.RUNNING else (MapWalk, ScrewViews, ScrewRoutes, ScrewMode, ScrewTrade, ScrewStory):
+                importlib.reload(module)
+        except Exception as error:   # 部品を読めない時も、ストーリーは続ける
+            print("[ネジ] 部品を読めないので、集めずに進みます: {}".format(error))
+            return self._2_story_restaurant_dohutsu_loop_threshold
+        levels = ScrewStory.run(self, when, dlc=bool(self.DLC_GOAL))
+        self._za_trace("[SCREWS] {} {}".format(when, levels))
+        return ScrewStory.loops(levels)
+
+    def _za_ends_here(self, state):
+        """開始の画面の「終了」が、Step state か。その Step の途中で別の Step へ変えると、PokeCon は「終了まで済んだ」とみて止める。"""
+        end = (getattr(self, "_command_start_override_context", None) or {}).get("end") or {}
+        return str(end.get("value", "")) == state
+
     def ZA_level_support_helper_main(self):
         """「レベリング補助機」タブ: ZA_infi を回し、ベンチで時間を変えた後に主機の依頼を見る。"""
         self._za_ls_close()
@@ -4483,6 +4506,8 @@ class ZA_story_Base(ImageProcPythonCommand):
         self.THRESHOLD_TO_080=False
         # ダッシュ移動モード（Start画面の切替。説明は COMMAND_DEBUG_OPTIONS）
         self.DASH_MOVE=False
+        # DLC まで進めるか（Start画面の切替。説明は CommonOptions.OPTIONS）。ネジ集めとカナリィぬいの交換を、DLC に向けて増やす（F263）
+        self.DLC_GOAL=False
         # ダッシュの確認モード（Start画面の切替。説明は COMMAND_DEBUG_OPTIONS）
         self.DASH_DEBUG=False
         self.DASH_DEBUG_HARD=False
@@ -4916,6 +4941,7 @@ class ZA_story_Base(ImageProcPythonCommand):
             "2_STORY_TOWER_81": self._2_story_tower_81,
             "2_STORY_TOWER_82": self._2_story_tower_82,
             "2_STORY_TOWER_83": self._2_story_tower_83,
+            "2_STORY_SCREW_LOOP_HP": self._2_story_screw_loop_hp,
             "2_STORY_TOWER_84": self._2_story_tower_84,
 
             "2_STORY_Y_LANK_BATTLE_ZONE": self._2_story_y_lank_battle_zone,
@@ -5029,6 +5055,7 @@ class ZA_story_Base(ImageProcPythonCommand):
             "2_STORY_ABSOL_MOVE34": self._2_story_absol_move34,
             "2_STORY_ABSOL_MOVE35": self._2_story_absol_move35,
             
+            "2_STORY_SCREW_LOOP_EXP": self._2_story_screw_loop_exp,
             "2_STORY_ABSOL_MOVE36": self._2_story_absol_move36,
             "2_STORY_ABSOL_MOVE37": self._2_story_absol_move37,
             "2_STORY_ABSOL_MOVE38": self._2_story_absol_move38,
@@ -5864,6 +5891,7 @@ class ZA_story_Base(ImageProcPythonCommand):
             "9_STORY_REWARD_WINS_CHECK": self._9_story_reward_wins_check,
             "9_STORY_PUKURIN": self._9_story_pukurin,
             "9_STORY_HOTEL_ROOF": self._9_story_hotel_roof,
+            "9_STORY_SCREW_LOOP_ALL": self._9_story_screw_loop_all,
             # DLC のイベント（2026-12-25 ユーザー指定）。中身は Pokemon_Template/ZA/DlcStory.py
             "9_STORY_DLC_BREAK": self._9_story_dlc,
             "9_STORY_DLC_ROOF": self._9_story_dlc,
@@ -5872,8 +5900,12 @@ class ZA_story_Base(ImageProcPythonCommand):
             "9_STORY_DLC_CANAL": self._9_story_dlc,
             "9_STORY_DLC_RIFT": self._9_story_dlc,
             "9_STORY_DLC_SABI": self._9_story_dlc,
+            "9_STORY_DLC_SUPPLY": self._9_story_dlc,
             "9_STORY_DLC_MANKEY": self._9_story_dlc,
+            "9_STORY_DLC_TRAIN": self._9_story_dlc,
             "9_STORY_DLC_PUMPKABOO": self._9_story_dlc,
+            "9_STORY_DLC_LEVEL": self._9_story_dlc,
+            "9_STORY_DLC_GROW": self._9_story_dlc,
             "9_STORY_DLC_BOX": self._9_story_dlc,
             "9_STORY_DLC_TEAM": self._9_story_dlc,
             "9_STORY_DLC_RAISE": self._9_story_dlc,
@@ -32146,6 +32178,7 @@ class ZA_story_Base(ImageProcPythonCommand):
             self._9_story_current_state=self._9_story_current_state_init
             self._9_story_mapping_tries={}
             self._9_story_mapping_skipped=[]
+            self._9_story_sewer_recheck=False
             self._9_story_mud_watch=None
             return "MAIN_9_MAPPING"
         else:
@@ -32283,9 +32316,8 @@ class ZA_story_Base(ImageProcPythonCommand):
             message = "[POST_CLEAR_MAPPING] 終了 登録できなかった地点: {}".format(skipped or "なし")
             print(message)
             self._za_trace(message)
-            if skipped:
-                # 未登録があると地図の行がずれるので、ZA_infi へは進まない
-                return "MAIN_STORY_END"
+            # 未登録の地点があっても止めない（2026-12-28 F268 ユーザー指定）。ZA_infi 以降のマップ移動は、札を見て合わせる
+            # MapTravel か、ポケセンの先頭・バトルゾーン（末尾の3行）からの移動だけで、未登録があっても続けられる
             self._za_trace("[POST_CLEAR_MAPPING] ZA_infi へ進む")
             return "MAIN_ZA_BATTLE_INFI"
         return "MAIN_9_MAPPING"
@@ -39370,7 +39402,12 @@ class ZA_story_Base(ImageProcPythonCommand):
         return self.ZA_story_Template_battle_function_renda_route(bkprg_ret="2_STORY_TOWER_81",prg_ret="2_STORY_TOWER_83",noprg_ret="2_STORY_TOWER_82",Xaction=1,Aaction=1,Yaction=0,Baction=1,lockon_endskip=0,get_chanceicon4=0,noCp=1,battle_mode=1)
     
     def _2_story_tower_83(self): 
-        return self.ZA_story_Template_battle_after_renda_route(bkprg_ret="2_STORY_TOWER_82",prg_ret="2_STORY_TOWER_84")
+        return self.ZA_story_Template_battle_after_renda_route(bkprg_ret="2_STORY_TOWER_82",prg_ret="2_STORY_SCREW_LOOP_HP")
+
+    def _2_story_screw_loop_hp(self):
+        """メイン5の終わり: ネジ16個（約20分）で、みどりのぬいを3つめまで（主人公のHP）。"""
+        self.ZA_story_screws("main5")
+        return "2_STORY_TOWER_84"
     
     def _2_story_tower_84(self):
         ret = self.ZA_Common_change_time_set(check_timing="POKEMON_ZA_NIGHT")#時間変更前のためとりあえず時間変更とする
@@ -40625,12 +40662,22 @@ class ZA_story_Base(ImageProcPythonCommand):
                 return self._2_story_absol_move35_finish(talk)
         return "2_STORY_ABSOL_MOVE35"
            
+    def _2_story_screw_loop_exp(self):
+        """レストランのループの前: ネジ13個（約25分）で、あかのぬいを3つめまで（経験値）。その段階に合わせて、ループの回数を減らす。DLC まで進める時は、きんも2つめまで。"""
+        self._2_story_restaurant_dohutsu_loop_threshold = self.ZA_story_screws("restaurant")
+        print("[ネジ] レストランのループは {}回".format(self._2_story_restaurant_dohutsu_loop_threshold))
+        return "2_STORY_ABSOL_MOVE36"
+
     def _2_story_absol_move36(self):
         # レベリングサポートが2回とも成功していれば、レストランのループを省いて進化へ進む
         session = getattr(self, "_za_ls", None)
         if session is not None and session.skip_restaurant():
             print("[レベリングサポート] 2回とも成功したのでレストランを省きます")
             return "2_STORY_EVO1"
+        if "restaurant" not in self._za_screws_done:
+            if not self._za_ends_here("2_STORY_ABSOL_MOVE36"):
+                return "2_STORY_SCREW_LOOP_EXP"
+            self._2_story_screw_loop_exp()      # 「終了」がこの Step の時は、Step を変えずに集める
         ret = self.ZA_Common_goto(1,0,5)#レストランフツーへ移動
         if ret == "START":
             return "2_STORY_ABSOL_MOVE37"
@@ -50496,6 +50543,9 @@ class ZA_story_Base(ImageProcPythonCommand):
             self._9_story_mapping_skipped.append(key)
             self._za_trace("[POST_CLEAR_MAPPING] {} を飛ばして次へ".format(key))
             return self._9_story_mapping_next(key)
+        # 地下水道の相手は会話の後に消える。登録済みを見落としていたら話しかけ直せないので、
+        # ベンチの後で地図を見直してから向かう（2026-12-28 F270）
+        self._9_story_sewer_recheck = key == "SEWER" and reason != "未登録"
         return self._9_story_mapping_state(key, "BENCH")
 
     def _9_story_start_check(self):
@@ -50517,6 +50567,10 @@ class ZA_story_Base(ImageProcPythonCommand):
             self._za_trace("[POST_CLEAR_MAPPING] {} 登録済み".format(key))
             return self._9_story_mapping_next(key)
         if ret == "MISSING":
+            if key == "SEWER" and getattr(self, "_9_story_sewer_recheck", False):
+                self._9_story_sewer_recheck = False      # ベンチは済んでいるので、そのまま向かう
+                self._za_trace("[POST_CLEAR_MAPPING] SEWER 見直しても未登録")
+                return self._9_story_mapping_state(key, "GOTO")
             return self._9_story_mapping_retry(key, "未登録")
         return state
 
@@ -50527,6 +50581,8 @@ class ZA_story_Base(ImageProcPythonCommand):
             return state
         ret = self.ZA_Common_change_time_set(check_timing="POKEMON_ZA_MORNING")
         if ret == "START":
+            if key == "SEWER" and getattr(self, "_9_story_sewer_recheck", False):
+                return self._9_story_mapping_state(key, "CHECK")
             return self._9_story_mapping_state(key, "GOTO")
         return state
 
@@ -50942,8 +50998,21 @@ class ZA_story_Base(ImageProcPythonCommand):
             self._za_infi_stop("ホテルZの屋上のイベントが終わりました")
         return "9_STORY_HOTEL_ROOF"
 
+    def _9_story_screw_loop_all(self):
+        """クリア後、DLC の前: ネジを100個そろえて（0個からなら約3時間15分）、きん・ピンク・あおのぬいを3つめまで。もう済んでいるデータでは、話しかけて確かめるだけ。"""
+        self.ZA_story_screws("dlc")
+        return "9_STORY_DLC_BREAK"
+
     def _9_story_dlc(self):
         """DLC のイベントの Step。中身は Pokemon_Template/ZA/DlcStory.py（開始のたびに読み直すので、部品の直しに Reload は要らない）。"""
+        if self._9_story_current_state == "9_STORY_DLC_BREAK" and "dlc" not in self._za_screws_done:
+            if not self.DLC_GOAL:
+                self._za_screws_done.add("dlc")
+                print("[ネジ] 共通の設定「DLC_GOAL（DLC まで進める）」が OFF なので、ネジ集めと交換をせずに、DLC へ進みます")
+            elif not self._za_ends_here("9_STORY_DLC_BREAK"):
+                return "9_STORY_SCREW_LOOP_ALL"
+            else:
+                self._9_story_screw_loop_all()  # 「終了」がこの Step の時は、Step を変えずに集める
         if getattr(self, "_za_dlc_story", None) is None:
             import importlib
             from Commands.PythonCommands.Pokemon_Template.ZA import DlcStory
@@ -53754,7 +53823,7 @@ class ZA_story_Base(ImageProcPythonCommand):
         """全移動先のマップ移動の部品（古い版が残っていたら読み直す）。"""
         import importlib
         from Commands.PythonCommands.Pokemon_Template.ZA import MapTravel as module
-        if getattr(module, "REVISION", 0) < 20261123:
+        if getattr(module, "REVISION", 0) < 20261228:
             module = importlib.reload(module)
         return module
 
@@ -57395,6 +57464,7 @@ class ZA_story_Base(ImageProcPythonCommand):
         self._za_roof_step = None
         self._za_pukurin_step = None
         self._za_dlc_story = None               # DLC の Step の部品（開始のたびに読み直す）
+        self._za_screws_done = set()            # この実行で済ませた、ネジ集めの時期（ZA_story_screws）
         try:
             import importlib
             from Commands.PythonCommands.Pokemon_Template.ZA import InfiMode
@@ -65981,7 +66051,8 @@ class ZA_story(ZA_story_Base, metaclass=_StableZACommandNameMeta):
                     ("A_MissSave", "A_MissSave（A表示の外れ画面と原因の見立てを保存）"),
                     ("THRESHOLD_MINUS_005", "THRESHOLD_MINUS_005（画像の判定の閾値 0.80〜1.0 を 0.05 下げる）"),
                     ("THRESHOLD_TO_080", "THRESHOLD_TO_080（画像の判定の閾値 0.80 以上を 0.80 にする）"),
-                    ("DASH_MOVE", "DASH_MOVE（ダッシュ移動モード）"))]
+                    ("DASH_MOVE", "DASH_MOVE（ダッシュ移動モード）"),
+                    ("DLC_GOAL", "DLC_GOAL（DLC まで進める）"))]
             visible_locations = []
 
             groups = ["すべて"]
