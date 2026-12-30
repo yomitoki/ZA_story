@@ -238,8 +238,15 @@ class ZA_story_Base(ImageProcPythonCommand):
             }
             attribute = chapter_states.get(getattr(self, "main_current_state", None), "_1_story_current_state")
             step = getattr(self, attribute, None) or getattr(self, "_1_story_current_state", "") or "-"
+            if not hasattr(self, "_za_trace_mark"):     # 両画面で同時に動かす時（dlc_owner.json がある時）だけ、行の終わりに画面の印を付ける
+                self._za_trace_mark = ""
+                try:
+                    from Commands.PythonCommands.Pokemon_Template.ZA import DlcPane
+                    self._za_trace_mark = DlcPane.mark(folder, DlcPane.port_of(self))
+                except Exception:
+                    pass
             with open(path, "a", encoding="utf-8") as stream:
-                stream.write("{} {} {}\n".format(time.strftime("%H:%M:%S"), step, message))
+                stream.write("{} {} {}{}\n".format(time.strftime("%H:%M:%S"), step, message, self._za_trace_mark))
         except Exception:   # 記録を残せなくても動きは変えない
             pass
 
@@ -5932,6 +5939,16 @@ class ZA_story_Base(ImageProcPythonCommand):
             "9_STORY_DLC_HEATRAN": self._9_story_dlc,
             "9_STORY_DLC_FILE6": self._9_story_dlc,
             "9_STORY_DLC_SURVEY6": self._9_story_dlc,
+            "9_STORY_DLC_DARKRAI": self._9_story_dlc,
+            "9_STORY_DLC_GIFT": self._9_story_dlc,
+            "9_STORY_DLC_SURVEY7": self._9_story_dlc,
+            "9_STORY_DLC_CAFE": self._9_story_dlc,
+            "9_STORY_DLC_PRIMAL": self._9_story_dlc,
+            "9_STORY_DLC_HOENN": self._9_story_dlc,
+            "9_STORY_DLC_SURVEY8": self._9_story_dlc,
+            "9_STORY_DLC_RAYQUAZA": self._9_story_dlc,
+            "9_STORY_DLC_SKY": self._9_story_dlc,
+            "9_STORY_DLC_RESEARCH": self._9_story_dlc,     # レックウザとネジ集めの後: モミジリサーチが Lv.50 になるまで、足りないタイプのひずみを選んで周回する（DlcQuota）
             "9_STORY_END": self._9_story_end,
         }
         self._9_story_current_state="9_STORY_START_CHECK"
@@ -30576,8 +30593,8 @@ class ZA_story_Base(ImageProcPythonCommand):
         """DLC のイベントで手持ちを入れ替えて、並びや相手が変わっても、手持ちの欄が出ていると分かるか（2026-12-26 ユーザー指定・F235）。"""
         if not str(getattr(self, "_9_story_current_state", "")).startswith("9_STORY_DLC_"):
             return False
-        from Commands.PythonCommands.Pokemon_Template.ZA import DlcParty
-        return DlcParty.seen(read_command_frame(self))
+        from Commands.PythonCommands.Pokemon_Template.ZA import DlcPane, DlcParty
+        return (DlcPane.part(getattr(self, "_za_dlc_story", None), "DlcParty") or DlcParty).seen(read_command_frame(self))
         
     def ZA_no_battle_filed_check_HardGaurd(self,mode=0):
     #チェックタイミングによってバトル中が非バトル中扱いとなる可能性があるため、sleeptimeなしで連続でチェックを行ってから判断させる。
@@ -51004,7 +51021,7 @@ class ZA_story_Base(ImageProcPythonCommand):
         return "9_STORY_DLC_BREAK"
 
     def _9_story_dlc(self):
-        """DLC のイベントの Step。中身は Pokemon_Template/ZA/DlcStory.py（開始のたびに読み直すので、部品の直しに Reload は要らない）。"""
+        """DLC のイベントの Step。中身は Pokemon_Template/ZA/DlcStory.py（開始のたびに、この画面だけの写しを読む。部品の直しに Reload は要らず、もう片方の画面にも影響しない）。"""
         if self._9_story_current_state == "9_STORY_DLC_BREAK" and "dlc" not in self._za_screws_done:
             if not self.DLC_GOAL:
                 self._za_screws_done.add("dlc")
@@ -51015,8 +51032,9 @@ class ZA_story_Base(ImageProcPythonCommand):
                 self._9_story_screw_loop_all()  # 「終了」がこの Step の時は、Step を変えずに集める
         if getattr(self, "_za_dlc_story", None) is None:
             import importlib
-            from Commands.PythonCommands.Pokemon_Template.ZA import DlcStory
-            self._za_dlc_story = importlib.reload(DlcStory).Story(self)
+            from Commands.PythonCommands.Pokemon_Template.ZA import DlcPane
+            DlcPane = importlib.reload(DlcPane)     # 中に覚えている物は無いので、もう片方の画面が動いていても読み直せる
+            self._za_dlc_story = DlcPane.load("DlcStory", DlcPane.port_of(self)).Story(self)
         return self._za_dlc_story.run(self._9_story_current_state)
 
     ######################################################
@@ -51679,6 +51697,11 @@ class ZA_story_Base(ImageProcPythonCommand):
         return "COMMON_BOX_CHANGE_BOX_OPEN"
     
     def _za_box_screen(self):
+        if getattr(self, "_za_dlc_story", None) is not None:       # DLC の Step の間は、この開始で読んだ新しい部品を使う
+            from Commands.PythonCommands.Pokemon_Template.ZA import DlcPane
+            own = DlcPane.part(self._za_dlc_story, "BoxScreen")
+            if own is not None:
+                return own
         import Commands.PythonCommands.Pokemon_Template.ZA.BoxScreen as box_screen
         if getattr(box_screen, "REVISION", 0) < 20261226:
             # Reload で古い BoxScreen が残っている場合（za_box_ready の見分け方が古い）
